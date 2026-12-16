@@ -1,5 +1,5 @@
 [Unit]
-Description=Rebuild the T3 Code desktop fork after a stock update
+Description=Check for T3 Code nightlies and fork patch changes
 
 [Timer]
 OnCalendar=*:0/10

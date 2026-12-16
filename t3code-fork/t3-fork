@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# Re-apply the fork/desktop UI patches onto the stock nightly the desktop app just
-# updated to, and swap the patched AppImage in. See FORK.md.
+# Build the fork/desktop web UI patches for the installed stock T3 Code nightly and publish them
+# to ~/.t3/fork/frontend, which the app loads through View -> Use Custom Frontend. See README.md.
 #
-#   t3-fork run [--force]   rebuild if the installed AppImage is stock, then restart the app
-#   t3-fork restart         restart the desktop app (10 s warning)
-#   t3-fork rollback        put the last stock AppImage back
-#   t3-fork status          installed version, fork or stock, last result
+#   t3-fork run [--force]   rebuild and publish for the installed version when needed
+#   t3-fork status          installed version, published frontend, drift checks, last result
 set -euo pipefail
 
 REPO=${T3_FORK_REPO:-$HOME/Code/t3code}
@@ -13,12 +11,20 @@ BUILD=${T3_FORK_BUILD:-$REPO/.worktrees/fork-build}
 BRANCH=fork/desktop
 APPIMAGE=${T3_FORK_APPIMAGE:-$HOME/Applications/T3-Code-Nightly.AppImage}
 STATE=${T3_FORK_STATE:-$HOME/.t3/fork}
+FRONTEND=$STATE/frontend
+SETTINGS=${T3_FORK_SETTINGS:-$HOME/.t3/userdata/desktop-settings.json}
+STORY_POINTS_URL=http://127.0.0.1:47142/health
 NODE_BIN=${T3_FORK_NODE:-$HOME/.nvm/versions/node/v26.12.1/bin}
 JOBS=${T3_FORK_JOBS:-4}
 T3_CLI=${T3_FORK_T3_CLI:-$HOME/.local/bin/t3}
 FIX_PROJECT=${T3_FORK_FIX_PROJECT:-$HOME/Code}
 FIX_PROVIDER=${T3_FORK_FIX_PROVIDER:-claudeAgent}
 FIX_MODEL=${T3_FORK_FIX_MODEL:-claude-opus-5-5}
+UPSTREAM=pingdotgg/t3code
+RELEASE_ASSET=T3-Code-Nightly-x86_64.AppImage
+PRUNE_MINUTES=$((2 * 24 * 60))
+# Strings only the patches put in the bundle.
+PATCH_MARKERS=("thread-details-tickets-heading" "thread-details-pull-requests-heading" "127.0.0.1:47142/story-points")
 
 mkdir -p "$STATE/logs"
 LOG=${T3_FORK_LOG:-$STATE/logs/$(date +%Y%m%d-%H%M%S).log}
@@ -39,6 +45,7 @@ die_and_fix() {
   local reason=$1 marker=$STATE/fix-thread.$tag id
   log "FAILED: $reason"
   echo "failed: $reason" >"$STATE/last-result"
+  echo "${old_tip:-$(git -C "$REPO" rev-parse "$BRANCH")}" >"$STATE/failed.$tag"
   if [[ -s $marker ]]; then
     log "fix thread $(cat "$marker") already handles $tag"
     exit 1
@@ -57,56 +64,38 @@ die_and_fix() {
 
 fix_prompt() {
   cat <<EOF
-The T3 Code fork rebuild failed and stock is running. Fix the patch branch and get the patched build installed. This thread was opened by \`t3-fork\` on $(LC_TIME=C date '+%Y-%m-%d %-I:%M %p JST').
+$(if [[ ${mode:-} == prebuild ]]; then echo "The T3 Code fork's check build for the newest nightly failed. The app is still on an older version and its patched UI keeps working, but once the app updates to $version the patches will be missing until this is fixed. Fix the patch branch so it builds on $tag."; else echo "The T3 Code fork's web UI build for the installed version failed. The app keeps showing the last published patched UI, which may not match its version. Fix the patch branch and get the patched UI published."; fi) This thread was opened by \`t3-fork\` on $(LC_TIME=C date '+%Y-%m-%d %-I:%M %p JST').
 
 Failure: $1
-Installed stock version: $version. Branch \`$BRANCH\` in \`$REPO\` sits on $base.
+Version being built: $version. Branch \`$BRANCH\` in \`$REPO\` sits on $base.
 Run log: $LOG
 
-Read \`$HOME/Code/t3code-fork/README.md\` and \`$HOME/Code/t3code-fork/t3-fork\` first. Patches are the commits on local branch \`$BRANCH\` (\`git log $base..$BRANCH\`), which is not pushed and must never be pushed.
+Read \`$HOME/Code/t3code-fork/README.md\` and \`$HOME/Code/t3code-fork/t3-fork\` first. Patches are the commits on local branch \`$BRANCH\` (\`git log $base..$BRANCH\`), which is not pushed and must never be pushed. They are web-only: the stock desktop app loads the patched web build from \`$FRONTEND\` as a custom frontend.
 
 Steps:
 1. Find the cause in the run log. For a rebase conflict, rebase \`$BRANCH\` onto \`$tag\` and resolve it, keeping each patch's intent; check what upstream changed in the conflicting files between $base and $tag first, and drop a patch part upstream now covers. Work in a temporary worktree under \`$REPO/.worktrees/\`, never in \`.worktrees/fork-build\` while a build runs, and delete your worktree when done. For a build failure, find whether a patch or the build environment caused it and fix that.
-2. Typecheck can't run here (glibc 2.31). Lint changed files inside \`.worktrees/fork-build\`, which has node_modules, then reset that tree with \`git checkout -- .\` and remove any new files you put there. Hold the run lock for that whole step so a timer run can't reset the tree under you: wrap it in \`flock $STATE/lock bash -c '...'\`. Don't hold it while \`t3-fork run\` runs.
-3. Move \`$BRANCH\` to the fixed tip, then run \`t3-fork run --force\` as a \`systemd-run --user --unit=<name> --collect\` unit and follow its log. It builds, swaps the AppImage and restarts only the desktop app after a 10 s notification; the T3 server and agent threads keep running. The t3-fork timer fires every 10 minutes and holds a lock while it runs; check that no run is in progress before starting yours.
-4. Confirm with \`t3-fork status\` that the installed build is the fork on $version, and read \`$STATE/last-result\`.
+2. Typecheck can't run here (glibc 2.31). Lint changed files inside \`.worktrees/fork-build\`, which has node_modules: \`vp fmt --check <files>\`, then \`effect-tsgo vp lint <files>\` after setting \`typeAware\` and \`typeCheck\` to false in that tree's \`vite.config.ts\` (the type-aware part needs glibc 2.34). Afterwards reset the tree with \`git checkout -- .\` and remove any new files you put there. Hold the run lock for that whole step so a timer run can't reset the tree under you: wrap it in \`flock $STATE/lock bash -c '...'\`. Don't hold it while \`t3-fork run\` runs.
+3. Move \`$BRANCH\` to the fixed tip, delete \`$STATE/failed.$tag\`, then run \`t3-fork run\` as a \`systemd-run --user --unit=<name> --collect\` unit and follow its log. The t3-fork timer fires every 10 minutes and holds a lock while it runs; check that no run is in progress before starting yours. For the installed version the run publishes the build into \`$FRONTEND\` and the app reloads its UI; for a newer nightly it only builds, as a check. The T3 server and agent threads are never touched.
+4. Confirm with \`t3-fork status\` and read \`$STATE/last-result\`.
 5. Commit every change you make. A code fix goes on \`$BRANCH\` as its own commit or squashed into the patch it belongs to; never push \`$BRANCH\` (\`$REPO\`'s only remote is upstream). A change under \`$HOME/Code/t3code-fork/\` goes through the \`sol-loop\` skill first; once Sol approves, commit it in the \`$HOME/Code\` repo with a \`t3code-fork: ...\` message and push to its \`origin main\`. Commit only your own files there.
 
-Rules: never touch \`~/.t3/userdata\` and never \`pkill -f\` (kill by PID). Report the cause, the fix, the new \`$BRANCH\` tip SHA and the final status, with times in AM/PM JST.
+Rules: never touch \`~/.t3/userdata\`, never restart the desktop app, and never \`pkill -f\` (kill by PID). Report the cause, the fix, the new \`$BRANCH\` tip SHA and the final status, with times in AM/PM JST.
 EOF
 }
-
-# Electron's headers need C++20; Ubuntu 20.04's default g++ 9 lacks it.
-CXX_ENV=()
-command -v g++-10 >/dev/null && CXX_ENV=(CC=gcc-10 CXX=g++-10)
 
 # Vite+ 1.8 runs `pnpm` from PATH instead of going through corepack.
 PNPM_SHIM=$STATE/bin
 
 with_build_env() {
-  env "${CXX_ENV[@]}" PATH="$NODE_BIN:$PNPM_SHIM:$BUILD/node_modules/.bin:$HOME/.cargo/bin:$PATH" \
-    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CARGO_BUILD_JOBS=$JOBS MAKEFLAGS=-j$JOBS JOBS=$JOBS \
-    T3CODE_TELEMETRY_CHANNEL=dev nice -n 10 "$@"
+  env PATH="$NODE_BIN:$PNPM_SHIM:$BUILD/node_modules/.bin:$PATH" \
+    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 JOBS=$JOBS T3CODE_TELEMETRY_CHANNEL=dev nice -n 10 "$@"
 }
 
 step() {
   local name=$1
   shift
   log "-- $name"
-  ("$@") >>"$LOG" 2>&1 || die_and_fix "$name failed. Stock app left in place."
-}
-
-sha_of() { sha256sum "$1" | cut -d' ' -f1; }
-
-# Records every file this script puts in place, fork or stock, so the next run leaves it alone.
-place() {
-  local src=$1 kind=$2
-  cp "$src" "$APPIMAGE.fork-tmp"
-  chmod +x "$APPIMAGE.fork-tmp"
-  sha_of "$APPIMAGE.fork-tmp" >"$STATE/placed.sha256"
-  echo "$kind" >"$STATE/placed.kind"
-  mv -f "$APPIMAGE.fork-tmp" "$APPIMAGE"
-  stat -c '%i %s %Y' "$APPIMAGE" >"$STATE/placed.stamp"
+  ("$@") >>"$LOG" 2>&1 || die_and_fix "$name failed. Nothing published."
 }
 
 # Reads X-AppImage-Version from the embedded .desktop file without extracting the app.
@@ -117,6 +106,21 @@ appimage_version() {
   sed -n 's/^X-AppImage-Version=//p' "$tmp"/squashfs-root/*.desktop 2>/dev/null | head -1
   rm -rf "$tmp"
 }
+
+# The installed version, cached against the file's inode, size and mtime.
+installed_version() {
+  local stamp
+  stamp=$(stat -c '%i %s %Y' "$APPIMAGE")
+  if [[ $stamp != "$(cat "$STATE/installed.stamp" 2>/dev/null)" ]]; then
+    appimage_version "$APPIMAGE" >"$STATE/installed.version"
+    echo "$stamp" >"$STATE/installed.stamp"
+  fi
+  cat "$STATE/installed.version"
+}
+
+is_nightly() { [[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$ ]]; }
+# True when version $1 sorts after version $2.
+newer() { [[ $1 != "$2" && $(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1) == "$1" ]]; }
 
 # A relaunched app inherits PATH entries for earlier AppImage mounts; a dead one stops
 # command lookup (xdg-open for links) with ENOTCONN instead of moving on to /usr/bin.
@@ -131,38 +135,56 @@ clear_dead_mounts() {
   return 0
 }
 
-cmd_run() {
-  local force=0
-  [[ ${1:-} == --force ]] && force=1
-  exec 9>"$STATE/lock"
-  flock -n 9 || { log "another run is in progress"; exit 0; }
-  clear_dead_mounts
+# Newest published nightly that has a Linux AppImage, e.g. 0.1.15-nightly.20261207.5851.
+latest_nightly() {
+  gh api "repos/$UPSTREAM/releases?per_page=10" --jq \
+    "[.[] | select(.draft | not) | select(.tag_name | test(\"^v[0-9]+\\\\.[0-9]+\\\\.[0-9]+-nightly\\\\.[0-9]{8}\\\\.[0-9]+$\"))
+      | select(any(.assets[]; .name == \"$RELEASE_ASSET\")) | .tag_name][0] // empty" | sed 's/^v//'
+}
 
-  # The updater unlinks and then moves the new file in; wait for it to settle.
-  [[ -x $APPIMAGE ]] || exit 0
-  (($(date +%s) - $(stat -c %Y "$APPIMAGE") > 60)) || exit 0
-  local stamp
-  stamp=$(stat -c '%i %s %Y' "$APPIMAGE")
-  if [[ $force -eq 0 && $stamp == "$(cat "$STATE/placed.stamp" 2>/dev/null)" ]]; then
-    exit 0
+frontend_setting() {
+  python3 -c 'import json,sys; print((json.load(open(sys.argv[1])).get("customFrontend") or {}).get("directory", ""))' \
+    "$SETTINGS" 2>/dev/null || true
+}
+story_points_up() { curl -sf -m 5 -o /dev/null "$STORY_POINTS_URL"; }
+
+# Logs and notifies when a problem appears, logs when it clears; status shows it meanwhile.
+drift() {
+  local name=$1 ok=$2 message=$3 marker=$STATE/drift.$1
+  if [[ $ok == 1 ]]; then
+    [[ -f $marker ]] && rm -f "$marker" && log "$name: resolved"
+    return 0
   fi
-  local seen_sha
-  seen_sha=$(sha_of "$APPIMAGE")
-  if [[ $force -eq 0 && $seen_sha == "$(cat "$STATE/placed.sha256" 2>/dev/null)" ]]; then
-    echo "$stamp" >"$STATE/placed.stamp"
-    exit 0
+  [[ -f $marker ]] && return 0
+  touch "$marker"
+  log "$name: $message"
+  notify "T3 fork: $name" "$message"
+}
+
+check_drift() {
+  local ok=0
+  [[ $(frontend_setting) == "$FRONTEND" ]] && ok=1
+  drift custom-frontend "$ok" "T3 Code does not load $FRONTEND. View -> Use Custom Frontend..., pick it, then Trust and Use."
+  ok=0
+  story_points_up && ok=1
+  drift story-points "$ok" "t3-story-points is not answering. Check: systemctl --user status t3-story-points"
+}
+
+# step runs this in a subshell, so the cd and export stay local.
+build_web_ui() { cd apps/web && export APP_VERSION=$version && with_build_env vp build; }
+
+# Builds the patched web UI for $version (tag $tag) into $dist and sets built=1.
+# A failed tag is retried when the branch moves, after 3 hours, or with --force.
+build_web() {
+  local marker=$STATE/failed.$tag
+  built=0
+  if [[ ${force:-0} -eq 0 && -f $marker && $(cat "$marker") == "$(git -C "$REPO" rev-parse "$BRANCH")" ]] &&
+    (($(date +%s) - $(stat -c %Y "$marker") < 3 * 3600)); then
+    log "$tag failed on this branch tip less than 3 hours ago; skipping"
+    return 0
   fi
-
-  local version tag
-  version=$(appimage_version "$APPIMAGE")
-  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$ ]] ||
-    die "installed AppImage has unexpected version '$version'"
-  tag=v$version
-  log "installed AppImage is $version; building fork"
-
   git -C "$REPO" fetch -q origin "refs/tags/$tag:refs/tags/$tag" >>"$LOG" 2>&1 ||
     die "cannot fetch tag $tag"
-  local base old_tip
   base=$(git -C "$REPO" describe --tags --abbrev=0 --match 'v*-nightly.*' "$BRANCH") ||
     die "cannot find the nightly tag under $BRANCH"
   old_tip=$(git -C "$REPO" rev-parse "$BRANCH")
@@ -176,112 +198,154 @@ cmd_run() {
     local conflicts
     conflicts=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
     git rebase --abort || true
-    die_and_fix "patch conflicts with $tag in: ${conflicts:-unknown files}. Stock app left in place."
+    if newer "${base#v}" "$version"; then
+      # The branch already moved to a newer nightly; the app catches up with its next update.
+      git rev-parse "$old_tip" >"$marker"
+      echo "waiting: $BRANCH is on $base, newer than the installed $version" >"$STATE/last-result"
+      log "$BRANCH on $base does not apply to the older $tag; waiting for the app to update"
+      return 0
+    fi
+    die_and_fix "patch conflicts with $tag in: ${conflicts:-unknown files}. Nothing published."
   fi
-  local new_tip
   new_tip=$(git rev-parse HEAD)
 
   cp .env.example .env
   mkdir -p "$PNPM_SHIM"
   step "pnpm shim" with_build_env corepack enable --install-directory "$PNPM_SHIM" pnpm
   step "install deps" with_build_env corepack pnpm install --frozen-lockfile --child-concurrency=$JOBS
-  step "stamp version" with_build_env node scripts/update-release-package-versions.ts "$version"
-  step "build web, server, desktop" with_build_env vp run --concurrency-limit "$JOBS" build:desktop
-  step "build resource monitor" with_build_env cargo build -q --locked --release \
-    --manifest-path native/resource-monitor/Cargo.toml --target x86_64-unknown-linux-gnu
-  rm -rf release
-  step "build AppImage" with_build_env env T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR=1 \
-    T3CODE_DESKTOP_UPDATE_REPOSITORY=pingdotgg/t3code \
-    node scripts/build-desktop-artifact.ts --platform linux --target AppImage --arch x64 \
-    --build-version "$version" --skip-build
-  local built
-  built=$(ls "$BUILD"/release/*.AppImage 2>/dev/null | head -1) || true
-  [[ -n $built ]] || die_and_fix "no AppImage produced"
-  git reset -q --hard
+  # The UI compares APP_VERSION with the server's; without it a rebased tree reports another one.
+  step "build web" build_web_ui
+  dist=$BUILD/apps/web/dist
 
   log "-- verify"
-  [[ $(appimage_version "$built") == "$version" ]] || die_and_fix "built AppImage does not report $version"
-  local tmp
-  tmp=$(mktemp -d)
-  (cd "$tmp" && "$built" --appimage-extract >/dev/null) || die_and_fix "cannot extract built AppImage"
-  local app=$tmp/squashfs-root
-  [[ -f $app/resources/app-update.yml ]] || die_and_fix "built AppImage has no update feed"
-  grep -rqs --include='*.js' 'BookMarked' "$app/resources/app.asar.unpacked" "$app/resources" ||
-    grep -aqs 'book-marked' "$app/resources/app.asar" || die_and_fix "patch not found in the built bundle"
-  ELECTRON_RUN_AS_NODE=1 "$app/t3code" -e \
-    "require('$app/resources/app.asar.unpacked/node_modules/node-pty')" >>"$LOG" 2>&1 ||
-    die_and_fix "node-pty in the built AppImage does not load on this machine"
-  rm -rf "$tmp"
+  [[ -f $dist/index.html ]] || die_and_fix "the web build produced no index.html"
+  grep -rqsF --include='*.js' "$version" "$dist" || die_and_fix "the web build does not carry version $version"
+  local m
+  for m in "${PATCH_MARKERS[@]}"; do
+    grep -rqsF --include='*.js' "$m" "$dist" || die_and_fix "patch marker '$m' not found in the web build"
+  done
+  built=1
+}
 
-  [[ $(sha_of "$APPIMAGE") == "$seen_sha" ]] ||
-    die "the installed AppImage changed during the build; the next timer run rebuilds"
-  if [[ $seen_sha != "$(cat "$STATE/placed.sha256" 2>/dev/null)" || $(cat "$STATE/placed.kind" 2>/dev/null) != fork ]]; then
-    cp -f "$APPIMAGE" "$STATE/stock.AppImage"
-    echo "$version" >"$STATE/stock.version"
+# Moves the branch forward onto the tag it was rebased on, never back to an older one.
+# Sets branch_tip to the branch commit this build stands for.
+finish_branch() {
+  branch_tip=$old_tip
+  if [[ $new_tip == "$old_tip" ]] || newer "${base#v}" "$version"; then
+    return 0
   fi
-  place "$built" fork
-
   if [[ $(git -C "$REPO" rev-parse "$BRANCH") == "$old_tip" ]]; then
     git -C "$REPO" update-ref "refs/heads/$BRANCH" "$new_tip" "$old_tip"
+    branch_tip=$new_tip
+    log "moved $BRANCH onto $tag"
   else
     log "$BRANCH moved during the run; left it alone"
   fi
-  echo "installed: fork $version" >"$STATE/last-result"
-  log "installed fork $version"
-  cmd_restart
 }
 
-# The Electron main process of the running desktop app: exe inside the AppImage mount, no --type.
-desktop_pid() {
-  local p exe
-  for p in /proc/[0-9]*; do
-    exe=$(readlink "$p/exe" 2>/dev/null) || continue
-    [[ $exe == /tmp/.mount_T3-Cod*/t3code ]] || continue
-    tr '\0' ' ' <"$p/cmdline" 2>/dev/null | grep -q -- '--type=' && continue
-    echo "${p#/proc/}"
-    return 0
-  done
-  return 1
-}
+# Assets first, index.html last by rename: the app reloads when index.html changes, and loads
+# the bundled UI for the whole session if it starts while index.html is missing. Old assets stay
+# for open pop-out windows; prune_frontend removes them later.
+publish_frontend() {
+  [[ -L $FRONTEND ]] && die "$FRONTEND is a symlink; the app needs a real directory"
+  mkdir -p "$FRONTEND"
+  rsync -a --exclude=/index.html "$dist/" "$FRONTEND/"
+  cp "$dist/index.html" "$FRONTEND/.index.html.tmp"
+  mv -f "$FRONTEND/.index.html.tmp" "$FRONTEND/index.html"
 
-# Only the desktop client restarts; the T3 server and its agent threads keep running.
-cmd_restart() {
-  local pid
-  pid=$(desktop_pid) || { log "desktop app not running; nothing to restart"; return 0; }
-  notify "T3 Code restarts in 10 seconds" "Installing the fork build."
-  sleep 10
-  pid=$(desktop_pid) || pid=""
-  if [[ -n $pid ]]; then
-    kill -TERM "$pid"
-    local i
-    for i in $(seq 1 30); do
-      kill -0 "$pid" 2>/dev/null || break
-      sleep 1
+  (cd "$dist" && find . -type f | LC_ALL=C sort) >"$STATE/frontend.files.new"
+  if [[ -f $STATE/frontend.files ]]; then
+    # Stamp files leaving the build so their age counts from now.
+    LC_ALL=C sort "$STATE/frontend.files" | LC_ALL=C comm -23 - "$STATE/frontend.files.new" | while IFS= read -r f; do
+      [[ -f $FRONTEND/$f ]] && touch "$FRONTEND/$f"
     done
-    if kill -0 "$pid" 2>/dev/null; then
-      log "desktop app (pid $pid) did not quit within 30 s; not relaunching"
-      notify "T3 Code did not quit" "Restart it yourself to use the fork build."
-      return 0
-    fi
   fi
-  # Its own unit, so the app outlives this oneshot service.
-  systemd-run --user --quiet --collect --unit="t3code-desktop-$(date +%s)" "$HOME/.local/bin/t3code" ||
-    { log "relaunch failed"; notify "T3 Code relaunch failed" "Start T3 Code yourself."; return 0; }
-  log "desktop app restarted"
+  mv -f "$STATE/frontend.files.new" "$STATE/frontend.files"
+  echo "$version" >"$STATE/frontend.version"
+  echo "$branch_tip" >"$STATE/frontend.tip"
+  echo "published: $version" >"$STATE/last-result"
+  log "published the patched UI for $version"
 }
 
-cmd_rollback() {
-  [[ -f $STATE/stock.AppImage ]] || { echo "no stock AppImage saved"; exit 1; }
-  place "$STATE/stock.AppImage" stock
-  echo "rolled back: stock $(cat "$STATE/stock.version")" >"$STATE/last-result"
-  echo "Stock $(cat "$STATE/stock.version") restored; restart T3 Code. The next stock update (or t3-fork run --force) rebuilds the fork."
+prune_frontend() {
+  [[ -d $FRONTEND && -f $STATE/frontend.files ]] || return 0
+  local f n=0 current
+  current=$(LC_ALL=C sort "$STATE/frontend.files") && [[ -n $current ]] || return 0
+  while IFS= read -r f; do
+    rm -f "$FRONTEND/$f" && n=$((n + 1))
+  done < <((cd "$FRONTEND" && find . -type f ! -name index.html ! -name '.*' -mmin +$PRUNE_MINUTES | LC_ALL=C sort) |
+    LC_ALL=C comm -23 - <(printf '%s\n' "$current"))
+  find "$FRONTEND" -mindepth 1 -type d -empty -delete
+  ((n == 0)) || log "pruned $n old asset files"
+}
+
+cmd_run() {
+  local force=0
+  [[ ${1:-} == --force ]] && force=1
+  exec 9>"$STATE/lock"
+  flock -n 9 || { log "another run is in progress"; exit 0; }
+  clear_dead_mounts
+  check_drift
+  prune_frontend
+
+  # An updater unlinks and then moves the new file in; wait for it to settle.
+  [[ -x $APPIMAGE ]] || exit 0
+  (($(date +%s) - $(stat -c %Y "$APPIMAGE") > 60)) || exit 0
+  publish_installed "$force"
+  prebuild_latest "$force"
+}
+
+# The installed version changed, the branch moved, or --force: build and publish for it.
+publish_installed() {
+  local force=$1
+  version=$(installed_version)
+  is_nightly "$version" || die "installed AppImage has unexpected version '$version'"
+  if [[ $force -eq 0 && $version == "$(cat "$STATE/frontend.version" 2>/dev/null)" &&
+    $(git -C "$REPO" rev-parse "$BRANCH") == "$(cat "$STATE/frontend.tip" 2>/dev/null)" ]]; then
+    return 0
+  fi
+  tag=v$version
+  mode=publish
+  log "building the patched UI for the installed $version"
+  build_web
+  [[ $built -eq 1 ]] || return 0
+  finish_branch
+  publish_frontend
+  rm -f "$STATE/failed.$tag"
+}
+
+# A newer nightly is out: build it as a check only, so a conflict reaches a fix thread before
+# the app updates. publish_installed builds and publishes it once the app is on that version.
+prebuild_latest() {
+  local force=$1 latest installed
+  latest=$(latest_nightly 2>>"$LOG") || { log "cannot read the latest nightly release"; return 0; }
+  [[ -n $latest ]] || return 0
+  installed=$(installed_version)
+  newer "$latest" "$installed" || return 0
+  [[ $force -eq 0 && "$latest $(git -C "$REPO" rev-parse "$BRANCH")" == "$(cat "$STATE/checked" 2>/dev/null)" ]] &&
+    return 0
+  version=$latest
+  tag=v$version
+  mode=prebuild
+  log "nightly $version is out; checking that the patches build on it"
+  build_web
+  [[ $built -eq 1 ]] || return 0
+  rm -f "$STATE/failed.$tag"
+  echo "$latest $old_tip" >"$STATE/checked"
+  log "the patches build on $version"
 }
 
 cmd_status() {
-  local kind="stock, not yet rebuilt"
-  [[ $(sha_of "$APPIMAGE") == "$(cat "$STATE/placed.sha256" 2>/dev/null)" ]] && kind=$(cat "$STATE/placed.kind")
-  echo "installed: $(appimage_version "$APPIMAGE") ($kind)"
-  echo "branch:    $BRANCH on $(git -C "$REPO" describe --tags --abbrev=0 --match 'v*-nightly.*' "$BRANCH" 2>/dev/null)"
+  local installed published setting
+  installed=$(installed_version)
+  published=$(cat "$STATE/frontend.version" 2>/dev/null || echo none)
+  setting=$(frontend_setting)
+  echo "installed: $installed"
+  echo "branch:    $BRANCH $(git -C "$REPO" rev-parse --short "$BRANCH") on $(git -C "$REPO" describe --tags --abbrev=0 --match 'v*-nightly.*' "$BRANCH" 2>/dev/null)"
+  echo "frontend:  $published in $FRONTEND$([[ $published == "$installed" ]] || echo " (installed is $installed)")$([[ $(git -C "$REPO" rev-parse "$BRANCH") == "$(cat "$STATE/frontend.tip" 2>/dev/null)" ]] || echo ", branch moved since")"
+  echo "app loads: ${setting:-the bundled UI}$([[ $setting == "$FRONTEND" ]] || echo "  <- not $FRONTEND")"
+  echo "points:    $STORY_POINTS_URL $(story_points_up && echo up || echo DOWN)"
+  echo "checked:   $(cat "$STATE/checked" 2>/dev/null | cut -d' ' -f1 || true)"
   echo "last:      $(cat "$STATE/last-result" 2>/dev/null || echo none)"
   local marker
   marker=$(ls -t "$STATE"/fix-thread.* 2>/dev/null | head -1) || true
@@ -291,8 +355,6 @@ cmd_status() {
 
 case ${1:-} in
   run) shift; cmd_run "$@" ;;
-  restart) cmd_restart ;;
-  rollback) cmd_rollback ;;
   status) cmd_status ;;
-  *) sed -n '2,9p' "$0"; exit 2 ;;
+  *) sed -n '2,6p' "$0"; exit 2 ;;
 esac

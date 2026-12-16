@@ -1,0 +1,10 @@
+[Unit]
+Description=Azure DevOps story points for the T3 Code desktop UI
+
+[Service]
+ExecStart=/usr/bin/python3 %h/Code/t3code-fork/story-points/story-points.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

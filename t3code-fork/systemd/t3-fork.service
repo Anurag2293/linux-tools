@@ -1,5 +1,5 @@
 [Unit]
-Description=Re-apply the T3 Code desktop fork onto the installed nightly
+Description=Build and publish the patched T3 Code web UI for the installed nightly
 After=network-online.target
 
 [Service]

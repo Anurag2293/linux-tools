@@ -1,22 +1,37 @@
 # t3code-fork
 
-Keeps small UI patches in the T3 Code desktop app on rr-gazelle. The stock nightly AppImage
-keeps updating itself; after each update this rebuilds the same version with the patches and
-swaps it in. The T3 server is never touched.
+Keeps small UI patches in the T3 Code desktop app on rr-gazelle. The desktop app is the stock
+nightly AppImage and updates itself from GitHub. The patches are web-only: this builds the web UI
+with them for the installed version and publishes it to `~/.t3/fork/frontend`, which the app
+loads through View → Use Custom Frontend…. The T3 server is never touched.
 
 ## Why it works this way
 
-- A timer, not a path unit: the updater unlinks the file and then moves the new one in, and a
-  path unit can miss the second event while its service is still running. Each timer run only
-  `stat`s the file unless it changed.
-- The web UI is bundled in the desktop app, so a UI patch needs only a desktop rebuild. The
-  server (`t3code.service`) stays stock and updates through "Update server" as usual.
-- The fork build carries the **exact** stock version string. A different version makes the UI
-  flag the stock server as outdated, and electron-updater compares versions with `semver.eq`, so
-  a same-version fork is never "updated" back to stock.
-- The fork AppImage keeps the GitHub update feed (`app-update.yml`), so "Check for updates"
-  works. When the next nightly lands, the app installs stock, and the next timer run sees the
-  file change and rebuilds the fork on that version.
+- The custom frontend replaces only the web UI; the desktop shell, its updater and the server stay
+  stock, so nothing here builds Electron, an AppImage or native code. A web build takes about a
+  minute.
+- The build sets `APP_VERSION` to the installed version (`apps/web/vite.config.ts` reads it).
+  Without it the rebased tree reports another version and the UI flags the server as outdated
+  (`apps/web/src/versionSkew.ts`).
+- Publishing copies the assets first, then puts `index.html` in place by an atomic rename. The app
+  watches the folder and reloads the window when `index.html` changes, so a publish shows up
+  without a restart. `index.html` is never deleted: if the app starts while it's missing, it uses
+  the bundled UI for the whole session.
+- `~/.t3/fork/frontend` must stay a real directory, not a symlink: the app keeps the folder only
+  while its realpath equals the saved path.
+- Old assets stay after a publish, because open pop-out windows still load old chunks. Each run
+  deletes files that have left the build (`~/.t3/fork/frontend.files` lists the current ones) once
+  they are 2 days old; publishing stamps leaving files, so their age counts from then.
+- Story points don't go through the desktop bridge any more. `t3-story-points.service` serves them
+  on `http://127.0.0.1:47142/story-points?ids=org/123,org/456` (up to 200 ids) with one
+  `az rest` workitemsbatch call per organization (`az` from PATH, then `~/.local/bin/az`, 20 s
+  timeout). It answers a number, `null` when the item has none, and leaves out an id it can't
+  read (including one the batch didn't return). It allows the `t3code://app` origin (the desktop app's page) and requests without an
+  Origin (curl), and rejects any other Origin or Host. The UI hides the points when the service
+  doesn't answer. `/health` answers `{"ok": true}`.
+- A timer, not a path unit: the updater unlinks the AppImage and then moves the new one in, and a
+  path unit can miss the second event. Each run reads the installed version only when the file's
+  inode, size or mtime changed, and asks GitHub (`gh api`) for the newest nightly.
 - Each run also unmounts dead `/tmp/.mount_T3-*` folders. When the app relaunches itself after
   an update, the new process inherits PATH entries for earlier AppImage mounts; once one of those
   dies, looking up `xdg-open` fails with "Transport endpoint is not connected" and links stop
@@ -28,61 +43,87 @@ swaps it in. The T3 server is never touched.
 
 | What | Where |
 | --- | --- |
-| Patches | branch `fork/desktop` in `~/Code/t3code`: a nightly tag plus the patch commits. Not pushed. |
-| Build worktree | `~/Code/t3code/.worktrees/fork-build` (detached, reset every run) |
+| Patches | branch `fork/desktop` in `~/Code/t3code`: a nightly tag plus the web patch commits. Not pushed. |
+| Build worktree | `~/Code/t3code/.worktrees/fork-build` (detached, reset every run); the build lands in its `apps/web/dist` |
+| Published UI | `~/.t3/fork/frontend`, with `frontend.version`, `frontend.tip` (the branch tip it was built from) and `frontend.files` next to it |
 | Script | `t3-fork`, symlinked to `~/.local/bin/t3-fork` |
-| State | `~/.t3/fork/`: logs, `placed.*` (the last file this script put in place), the last stock AppImage, `last-result` |
-| Units | `systemd/t3-fork.timer` (every 10 minutes) starts `t3-fork.service` |
+| Story points | `story-points/story-points.py`, port 47142 |
+| State | `~/.t3/fork/`: logs, `installed.*` (cached installed version), `checked` (last newer nightly the patches built on), `failed.<tag>`, `fix-thread.<tag>`, `drift.*`, `last-result` |
+| Units | `systemd/t3-fork.timer` (every 10 minutes) starts `t3-fork.service`; `systemd/t3-story-points.service` |
 
 ```sh
-t3-fork status        # installed version, fork or stock
-t3-fork run [--force] # rebuild if the installed AppImage is stock
-t3-fork restart       # quit and relaunch the desktop app (10 s warning)
-t3-fork rollback      # put the last stock AppImage back
+t3-fork status        # installed version, published frontend, what the app loads, story points
+t3-fork run [--force] # publish for the installed version if needed; check a newer nightly
 journalctl --user -u t3-fork.service   # or ~/.t3/fork/logs/
 ```
+
+## What a run does
+
+1. **Installed version changed, branch tip moved, or `--force`:** rebase `fork/desktop` onto the
+   installed version's tag in the build worktree, build, check the build (version string and
+   patch markers in the bundle), publish. The branch moves forward to that tag, never back.
+2. **A newer nightly is out than the installed one:** rebase onto it and build, as a check only,
+   so a conflict reaches a fix thread before the app updates. Nothing is published; step 1
+   publishes it once the app is on that version.
+3. **Drift checks:** notify once when `customFrontend` in `~/.t3/userdata/desktop-settings.json`
+   doesn't point at `~/.t3/fork/frontend`, or when `t3-story-points` doesn't answer, and log when
+   it clears. `t3-fork status` shows both.
+
+If the branch already sits on a newer nightly than the installed one (a fix thread rebased it
+ahead) and doesn't apply to the older tag, the run waits for the app to update instead of
+failing.
 
 ## Install the units
 
 ```sh
-ln -sfn ~/Code/t3code-fork/systemd/t3-fork.{service,timer} ~/.config/systemd/user/
+ln -sfn ~/Code/t3code-fork/systemd/{t3-fork.service,t3-fork.timer,t3-story-points.service} ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now t3-fork.timer
+systemctl --user enable --now t3-fork.timer t3-story-points.service
 ```
+
+Then in T3 Code: View → Use Custom Frontend…, pick `~/.t3/fork/frontend`, then Trust and Use.
 
 ## Each nightly
 
-1. T3 Code offers an update; install it as usual. The app relaunches on stock.
-2. Within 10 minutes the timer starts a build (a few minutes, niced, capped at 10 GB of RAM).
-3. When the fork is in place, a notification says "T3 Code restarts in 10 seconds", and the
-   script quits and relaunches the desktop app. Only the desktop client restarts; the T3 server
-   and its agent threads keep running. `t3-fork restart` does the same by hand.
+1. T3 Code offers the stock update; install it. The app relaunches on stock with its bundled UI
+   until the next step (or keeps loading the older published UI, which then reports the old
+   version).
+2. Within 10 minutes the timer builds the patched UI for the new version and publishes it; the
+   window reloads on its own. Only the UI reloads; the T3 server and its agent threads keep
+   running.
 
-If the patch no longer applies to a new nightly, or the build or its checks fail, the run stops
-and leaves stock in place. It then opens a T3 thread in the `~/Code` project ("Fix T3 fork build
-on <tag>", `t3 thread start`) that rebases or fixes `fork/desktop` and runs
-`t3-fork run --force`, and notifies. The thread commits its fixes: patch changes on
-`fork/desktop` (never pushed), and changes to `t3code-fork/`, reviewed with sol-loop, then pushed to `main`.
-It opens one thread per nightly tag and records it in `~/.t3/fork/fix-thread.<tag>`; later timer runs that fail on the same tag only log. Delete that
-file to have the next failing run open a new thread. `T3_FORK_FIX_PROJECT`,
-`T3_FORK_FIX_PROVIDER` and `T3_FORK_FIX_MODEL` choose where it runs and on which model.
+If the patch no longer applies, or the build or its checks fail, nothing is published. The run
+records `failed.<tag>` with the branch tip and retries that tag only when the branch moves, after
+3 hours, or with `--force`. It also opens a T3 thread in the `~/Code` project ("Fix T3 fork build
+on <tag>", `t3 thread start`) that rebases or fixes `fork/desktop` and runs `t3-fork run`, and
+notifies. The thread commits its fixes: patch changes on `fork/desktop` (never pushed), and
+changes to `t3code-fork/`, reviewed with sol-loop, then pushed to `main`. It opens one thread per
+nightly tag and records it in `~/.t3/fork/fix-thread.<tag>`; later runs that fail on the same tag
+only log. Delete that file to have the next failing run open a new thread. `T3_FORK_FIX_PROJECT`,
+`T3_FORK_FIX_PROVIDER` and `T3_FORK_FIX_MODEL` choose where it runs and on which model; for a
+manual test run, `T3_FORK_T3_CLI=/bin/false` keeps it from opening one.
 
-To fix it by hand instead: rebase `fork/desktop` onto the new tag, then `t3-fork run --force`.
+To fix it by hand instead: rebase `fork/desktop` onto the new tag, then `t3-fork run`.
 
-The `~/Code` project's `t3.json` offers scripts for status, rebuild, rollback and restart. Import
-them once from "From t3.json" in the T3 scripts menu.
+The `~/Code` project's `t3.json` offers scripts for status and rebuild. Import them once from
+"From t3.json" in the T3 scripts menu.
 
 ## Adding a patch
 
-Commit it on `fork/desktop` (on top of the current nightly tag). The repo's pre-commit hook needs
-git 2.32, and this machine has 2.25: run `vp fmt` and `vp lint` on the files yourself, then
-commit with `--no-verify`. Run `t3-fork run --force` to build it now.
+Patches must stay web-only (`apps/web`); the desktop app is stock. Commit the patch on
+`fork/desktop` (on top of the current nightly tag). The repo's pre-commit hook needs git 2.32,
+and this machine has 2.25, so check the files yourself in `.worktrees/fork-build` while holding
+`flock ~/.t3/fork/lock`: `vp fmt --check <files>`, then `effect-tsgo vp lint <files>` with
+`typeAware` and `typeCheck` set to false in that tree's `vite.config.ts`. Reset the tree with
+`git checkout -- .` afterwards, then commit with `--no-verify`. `t3-fork run` publishes it (the
+moved branch tip triggers a rebuild); add a string only the new patch puts in the bundle to
+`PATCH_MARKERS` in `t3-fork`.
 
 ## Build prerequisites
 
-Node 26.12.1 under `~/.nvm`, `corepack` on PATH (the run puts a corepack `pnpm` shim in `~/.t3/fork/bin`, since Vite+ needs `pnpm` on PATH), `cargo`, `g++-10` (Electron's headers need
-C++20; the default g++ 9 can't), `libsecret-1-dev`, ImageMagick.
+Node 26.12.1 under `~/.nvm`, `corepack` on PATH (the run puts a corepack `pnpm` shim in
+`~/.t3/fork/bin`, since Vite+ needs `pnpm` on PATH), `rsync`.
 
-There is no typecheck step: upstream's checker (`effect-tsgo tsrs`) is a binary that needs
-glibc 2.34, and Ubuntu 20.04 has 2.31. The run instead checks that the patch is in the built
-bundle.
+There is no typecheck step and no type-aware lint: upstream's checker (`effect-tsgo tsrs`) is a
+binary that needs glibc 2.34, and Ubuntu 20.04 has 2.31. The run instead checks that the version
+and the patches are in the built bundle.
