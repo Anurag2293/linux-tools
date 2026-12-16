@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script>if (!location.pathname.endsWith("/")) location.replace(location.pathname + "/" + location.search + location.hash);</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>sysview</title>
+<link rel="stylesheet" href="static/app.css?v={{v}}">
+<script defer src="static/app.js?v={{v}}"></script>
+</head>
+<body>
+<header class="top">
+  <div class="title"><b>sysview</b> <span class="host" id="host"></span></div>
+  <div class="meta" id="meta">loading…</div>
+  <div class="seg" id="range" role="group" aria-label="Range">
+    <button data-r="6h">6 h</button><button data-r="24h">24 h</button><button data-r="7d">7 d</button>
+  </div>
+</header>
+<div class="axisrow" id="axis"><span></span><span></span><span></span><span></span><div class="axis" id="axislabels"></div></div>
+<main id="groups"></main>
+<p class="notes" id="notes"></p>
+</body>
+</html>

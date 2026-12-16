@@ -1,0 +1,11 @@
+[Unit]
+Description=sysview: read-only page of what runs unattended on this machine
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -u %h/Code/sysview/sysview.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
