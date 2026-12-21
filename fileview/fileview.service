@@ -2,7 +2,7 @@
 Description=Tailnet file viewer for agent links
 
 [Service]
-ExecStart=/usr/bin/python3 -u %h/Code/fileview/fileview.py
+ExecStart=/usr/bin/python3 -u %h/Code/linux-tools/fileview/fileview.py
 Restart=always
 RestartSec=3
 

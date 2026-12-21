@@ -5,10 +5,10 @@ unit_dir="$HOME/.config/systemd/user"
 state_dir="$HOME/.local/share/sysview"
 
 mkdir -p "$unit_dir" "$state_dir"
-if [ "$here" = "$HOME/Code/sysview" ]; then
+if [ "$here" = "$HOME/Code/linux-tools/sysview" ]; then
     ln -sf "$here/sysview.service" "$unit_dir/sysview.service"
 else
-    sed "s|%h/Code/sysview|$here|" "$here/sysview.service" > "$unit_dir/sysview.service"
+    sed "s|%h/Code/linux-tools/sysview|$here|" "$here/sysview.service" > "$unit_dir/sysview.service"
 fi
 
 systemctl --user daemon-reload

@@ -76,7 +76,7 @@ failing.
 ## Install the units
 
 ```sh
-ln -sfn ~/Code/t3code-fork/systemd/{t3-fork.service,t3-fork.timer,t3-story-points.service} ~/.config/systemd/user/
+ln -sfn ~/Code/linux-tools/t3code-fork/systemd/{t3-fork.service,t3-fork.timer,t3-story-points.service} ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now t3-fork.timer t3-story-points.service
 ```
@@ -94,7 +94,7 @@ Then in T3 Code: View → Use Custom Frontend…, pick `~/.t3/fork/frontend`, th
 
 If the patch no longer applies, or the build or its checks fail, nothing is published. The run
 records `failed.<tag>` with the branch tip and retries that tag only when the branch moves, after
-3 hours, or with `--force`. It also opens a T3 thread in the `~/Code` project ("Fix T3 fork build
+3 hours, or with `--force`. It also opens a T3 thread in the `~/Code/linux-tools` project ("Fix T3 fork build
 on <tag>", `t3 thread start`) that rebases or fixes `fork/desktop` and runs `t3-fork run`, and
 notifies. The thread commits its fixes: patch changes on `fork/desktop` (never pushed), and
 changes to `t3code-fork/`, reviewed with sol-loop, then pushed to `main`. It opens one thread per
@@ -105,7 +105,7 @@ manual test run, `T3_FORK_T3_CLI=/bin/false` keeps it from opening one.
 
 To fix it by hand instead: rebase `fork/desktop` onto the new tag, then `t3-fork run`.
 
-The `~/Code` project's `t3.json` offers scripts for status and rebuild. Import them once from
+`~/Code/linux-tools/t3.json` offers scripts for status and rebuild. Import them once from
 "From t3.json" in the T3 scripts menu.
 
 ## Adding a patch

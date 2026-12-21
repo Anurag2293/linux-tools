@@ -2,7 +2,7 @@
 Description=ferry: pull new phone screenshots over adb
 
 [Service]
-ExecStart=%h/Code/ferry/ferry watch
+ExecStart=%h/Code/linux-tools/ferry/ferry watch
 Restart=always
 RestartSec=10
 

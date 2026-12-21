@@ -44,7 +44,7 @@ Dependencies: `python3-markdown`, `python3-pygments`, `mammoth`, `openpyxl`, plu
 `libreoffice` and `poppler-utils` for slide and page images.
 
 ```bash
-ln -sf ~/Code/fileview/fileview.service ~/.config/systemd/user/fileview.service
+ln -sf ~/Code/linux-tools/fileview/fileview.service ~/.config/systemd/user/fileview.service
 systemctl --user daemon-reload
 systemctl --user enable --now fileview
 tailscale serve --bg --https=443 http://127.0.0.1:8765

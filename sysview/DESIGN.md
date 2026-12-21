@@ -94,6 +94,6 @@ The user picked an inventory with a lane in each row.
 
 ## Files
 
-`~/Code/sysview/`: `sysview.py`, `static/` (`index.html`, `app.js`, `app.css`), `sysview.service`,
+`~/Code/linux-tools/sysview/`: `sysview.py`, `static/` (`index.html`, `app.js`, `app.css`), `sysview.service`,
 `install.sh` (link and enable the unit, add the Tailscale path), and `README.md`. This follows the
-layout of `~/Code/gh-event-log` and `~/Code/fileview`.
+layout of `~/Code/linux-tools/gh-event-log` and `~/Code/linux-tools/fileview`.

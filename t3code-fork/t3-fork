@@ -17,7 +17,7 @@ STORY_POINTS_URL=http://127.0.0.1:47142/health
 NODE_BIN=${T3_FORK_NODE:-$HOME/.nvm/versions/node/v26.12.1/bin}
 JOBS=${T3_FORK_JOBS:-4}
 T3_CLI=${T3_FORK_T3_CLI:-$HOME/.local/bin/t3}
-FIX_PROJECT=${T3_FORK_FIX_PROJECT:-$HOME/Code}
+FIX_PROJECT=${T3_FORK_FIX_PROJECT:-$HOME/Code/linux-tools}
 FIX_PROVIDER=${T3_FORK_FIX_PROVIDER:-claudeAgent}
 FIX_MODEL=${T3_FORK_FIX_MODEL:-claude-opus-5-5}
 UPSTREAM=pingdotgg/t3code
@@ -70,14 +70,14 @@ Failure: $1
 Version being built: $version. Branch \`$BRANCH\` in \`$REPO\` sits on $base.
 Run log: $LOG
 
-Read \`$HOME/Code/t3code-fork/README.md\` and \`$HOME/Code/t3code-fork/t3-fork\` first. Patches are the commits on local branch \`$BRANCH\` (\`git log $base..$BRANCH\`), which is not pushed and must never be pushed. They are web-only: the stock desktop app loads the patched web build from \`$FRONTEND\` as a custom frontend.
+Read \`$HOME/Code/linux-tools/t3code-fork/README.md\` and \`$HOME/Code/linux-tools/t3code-fork/t3-fork\` first. Patches are the commits on local branch \`$BRANCH\` (\`git log $base..$BRANCH\`), which is not pushed and must never be pushed. They are web-only: the stock desktop app loads the patched web build from \`$FRONTEND\` as a custom frontend.
 
 Steps:
 1. Find the cause in the run log. For a rebase conflict, rebase \`$BRANCH\` onto \`$tag\` and resolve it, keeping each patch's intent; check what upstream changed in the conflicting files between $base and $tag first, and drop a patch part upstream now covers. Work in a temporary worktree under \`$REPO/.worktrees/\`, never in \`.worktrees/fork-build\` while a build runs, and delete your worktree when done. For a build failure, find whether a patch or the build environment caused it and fix that.
 2. Typecheck can't run here (glibc 2.31). Lint changed files inside \`.worktrees/fork-build\`, which has node_modules: \`vp fmt --check <files>\`, then \`effect-tsgo vp lint <files>\` after setting \`typeAware\` and \`typeCheck\` to false in that tree's \`vite.config.ts\` (the type-aware part needs glibc 2.34). Afterwards reset the tree with \`git checkout -- .\` and remove any new files you put there. Hold the run lock for that whole step so a timer run can't reset the tree under you: wrap it in \`flock $STATE/lock bash -c '...'\`. Don't hold it while \`t3-fork run\` runs.
 3. Move \`$BRANCH\` to the fixed tip, delete \`$STATE/failed.$tag\`, then run \`t3-fork run\` as a \`systemd-run --user --unit=<name> --collect\` unit and follow its log. The t3-fork timer fires every 10 minutes and holds a lock while it runs; check that no run is in progress before starting yours. For the installed version the run publishes the build into \`$FRONTEND\` and the app reloads its UI; for a newer nightly it only builds, as a check. The T3 server and agent threads are never touched.
 4. Confirm with \`t3-fork status\` and read \`$STATE/last-result\`.
-5. Commit every change you make. A code fix goes on \`$BRANCH\` as its own commit or squashed into the patch it belongs to; never push \`$BRANCH\` (\`$REPO\`'s only remote is upstream). A change under \`$HOME/Code/t3code-fork/\` goes through the \`sol-loop\` skill first; once Sol approves, commit it in the \`$HOME/Code\` repo with a \`t3code-fork: ...\` message and push to its \`origin main\`. Commit only your own files there.
+5. Commit every change you make. A code fix goes on \`$BRANCH\` as its own commit or squashed into the patch it belongs to; never push \`$BRANCH\` (\`$REPO\`'s only remote is upstream). A change under \`$HOME/Code/linux-tools/t3code-fork/\` goes through the \`sol-loop\` skill first; once Sol approves, commit it in the \`$HOME/Code/linux-tools\` repo with a \`t3code-fork: ...\` message and push to its \`origin main\`. Commit only your own files there.
 
 Rules: never touch \`~/.t3/userdata\`, never restart the desktop app, and never \`pkill -f\` (kill by PID). Report the cause, the fix, the new \`$BRANCH\` tip SHA and the final status, with times in AM/PM JST.
 EOF

@@ -5,10 +5,10 @@ unit_dir="$HOME/.config/systemd/user"
 cfg="$HOME/.config/gh-event-log/config.json"
 
 mkdir -p "$unit_dir" "$(dirname "$cfg")"
-if [ "$here" = "$HOME/Code/gh-event-log" ]; then
+if [ "$here" = "$HOME/Code/linux-tools/gh-event-log" ]; then
     ln -sf "$here/gh-event-log.service" "$unit_dir/gh-event-log.service"
 else
-    sed "s|%h/Code/gh-event-log|$here|" "$here/gh-event-log.service" > "$unit_dir/gh-event-log.service"
+    sed "s|%h/Code/linux-tools/gh-event-log|$here|" "$here/gh-event-log.service" > "$unit_dir/gh-event-log.service"
 fi
 if [ ! -f "$cfg" ]; then
     printf '{\n  "orgs": [],\n  "allowed_ips": [],\n  "require_tailscale_tags": []\n}\n' > "$cfg"

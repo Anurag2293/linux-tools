@@ -48,7 +48,7 @@ adb from the Android SDK (`~/Android/Sdk/platform-tools/adb`, or any `adb` on th
 the system `python3-gi`.
 
 ```
-ln -sf ~/Code/ferry/ferry ~/.local/bin/ferry
-ln -sf ~/Code/ferry/ferry-watch.service ~/.config/systemd/user/
+ln -sf ~/Code/linux-tools/ferry/ferry ~/.local/bin/ferry
+ln -sf ~/Code/linux-tools/ferry/ferry-watch.service ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now ferry-watch
 ```
