@@ -47,11 +47,18 @@ loads through View → Use Custom Frontend…. The T3 server is never touched.
   - The open API has no attachments, no way to set a task's length (it drops the start or the end),
     no trash and no list settings, so the panel has none either.
   - `ticktick/verify.py` tests the service against a fake TickTick.
-- The panel keeps three things in its own localStorage: which thread belongs to which task
-  (`t3code:ticktick-links:v1`; a task without a link gets the only thread with its title), notes
-  that are not saved yet (`t3code:ticktick-notes:v1`, because the window reloads on every publish)
-  and the chosen list, grouping and sorting (`t3code:ticktick-layout:v1`). The notes editor holds
-  the markdown itself and only styles it, so notes come back exactly as TickTick had them.
+- Which tasks belong to a thread is kept by T3's own server, as issue links of the tracker
+  `ticktick` (`thread.issue.link`), so a link outlives completing the task and settling the
+  thread. A link's key is the task id, with `@<day>` for a repeating task. "Link task" is in the
+  thread details and in Linked items. A thread that is the only one with a task's title gets the
+  link on its own, unless a task was unlinked from it before.
+- The panel keeps four things in its own localStorage: the tasks of drafts, which have no thread to
+  link yet, with a copy of the server's links for threads the app has not loaded
+  (`t3code:ticktick-links:v1`), the threads that a task was unlinked from
+  (`t3code:ticktick-unlinked:v1`), notes that are not saved yet (`t3code:ticktick-notes:v1`,
+  because the window reloads on every publish) and the chosen list, grouping and sorting
+  (`t3code:ticktick-layout:v1`). The notes editor holds the markdown itself and only styles it, so
+  notes come back exactly as TickTick had them.
 - A timer, not a path unit: the updater unlinks the AppImage and then moves the new one in, and a
   path unit can miss the second event. Each run reads the installed version only when the file's
   inode, size or mtime changed, and asks GitHub (`gh api`) for the newest nightly.
