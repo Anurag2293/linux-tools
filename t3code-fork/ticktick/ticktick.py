@@ -6,7 +6,7 @@ GET /open[?fresh=1]     -> {"tasks": [row], "full": bool}   every undone task an
 GET /completed          -> {"tasks": [row]}   completed in the last 30 days
 GET /search?q=          -> {"tasks": [row]}
 GET /lists[?fresh=1]    -> {"lists": [...], "groups": [...], "tags": [...]}
-GET /columns?projectId= -> {"columns": [...]}
+GET /columns?projectId=[&fresh=1] -> {"columns": [...]}
 GET /task?projectId=&taskId=     -> {"task": detail}   with notes, checklist items and etag
 GET /comments?projectId=&taskId= -> {"comments": [...]}
 POST /create {projectId, fields}                 -> {"task": detail}
@@ -263,9 +263,9 @@ def lists(fresh):
         }
 
 
-def columns(project_id):
+def columns(project_id, fresh):
     with lock:
-        found = cached(f"columns {project_id}", LIST_CACHE_SECONDS, False,
+        found = cached(f"columns {project_id}", LIST_CACHE_SECONDS, fresh,
                        lambda: expect_list(api("GET", f"/project/{project_id}/column")))
         return {"columns": [{"id": column["id"], "name": column.get("name") or ""}
                             for column in sorted(found, key=lambda column: column.get("sortOrder") or 0)]}
@@ -550,7 +550,7 @@ class Handler(BaseHTTPRequestHandler):
             "/lists": lambda: lists(fresh), "/search": lambda: search(value("q")),
         }
         with_ids = {"/task": (one_task, ("projectId", "taskId")), "/comments": (comments, ("projectId", "taskId")),
-                    "/columns": (columns, ("projectId",))}
+                    "/columns": (lambda project_id: columns(project_id, fresh), ("projectId",))}
         if url.path == "/health":
             return self.reply(200, {"ok": True})
         if url.path in simple:

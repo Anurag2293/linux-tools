@@ -19,6 +19,7 @@ tasks = {}
 completed, ranges, updates, others = [], [], [], []
 comments = {}
 fail = {}
+section_reads = []
 
 
 def reset():
@@ -59,6 +60,7 @@ class Fake(BaseHTTPRequestHandler):
         if path == "/tag" and self.command == "GET":
             return self.send(200, [{"name": "home", "label": "Home", "color": "#111"}])
         if path.endswith("/column"):
+            section_reads.append(path)
             return self.send(200, [{"id": "c2", "name": "Doing", "sortOrder": 2}, {"id": "c1", "name": "To do", "sortOrder": 1}])
         if path in ("/task/filter", "/task/completed", "/task/search"):
             others.append((path, json.loads(body)))
@@ -287,6 +289,10 @@ with tempfile.TemporaryDirectory() as tmp:
         check("groups and tags", (body["groups"], body["tags"]),
               ([{"id": "g1", "name": "Work"}], [{"name": "home", "label": "Home", "color": "#111"}]))
         check("columns in order", [c["name"] for c in call("GET", f"/columns?projectId={CODE}")[1]["columns"]], ["To do", "Doing"])
+        call("GET", f"/columns?projectId={CODE}")
+        before = len(section_reads)
+        call("GET", f"/columns?projectId={CODE}&fresh=1")
+        check("sections come from the cache unless asked for fresh ones", (before, len(section_reads)), (1, 2))
         body = call("GET", "/open")[1]
         check("every open task, notes too", ([(t["id"], t["note"]) for t in body["tasks"]], body["full"]),
               ([("a1", False), ("b1", False), ("n1", True)], True))
