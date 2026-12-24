@@ -16,18 +16,20 @@ PORT = 47943
 INBOX, CODE = "inbox1", "c0de"
 D1, D2 = "2026-12-24T02:00:00.000+0000", "2026-12-25T02:00:00.000+0000"
 tasks = {}
-completed, ranges = [], []
+completed, ranges, updates = [], [], []
 fail = {}
 
 
 def reset():
-    tasks.clear(), completed.clear(), fail.clear()
+    tasks.clear(), completed.clear(), updates.clear(), fail.clear()
     tasks["a1"] = {"id": "a1", "projectId": CODE, "title": "A1 One ", "startDate": D1, "dueDate": D1, "status": 0,
-                   "isAllDay": False, "kind": "TEXT",
+                   "isAllDay": False, "kind": "TEXT", "etag": "v1",
                    "content": "x\n- [x] [15 3Sum](https://l/3)\n- [ ] reply \\(3 can\\)\n- plain"}
     tasks["b1"] = {"id": "b1", "projectId": INBOX, "title": "B1 Routine", "startDate": D1, "dueDate": D1, "status": 0,
                    "isAllDay": False, "repeatFlag": "RRULE:FREQ=DAILY", "kind": "CHECKLIST",
-                   "items": [{"title": "two", "status": 0, "sortOrder": 2}, {"title": "one", "status": 1, "sortOrder": 1}]}
+                   "desc": "about", "etag": "v1", "priority": 3, "tags": ["home"],
+                   "items": [{"id": "i2", "title": "two", "status": 0, "sortOrder": 2, "timeZone": "Asia/Tokyo"},
+                             {"id": "i1", "title": "one", "status": 1, "sortOrder": 1}]}
     tasks["n1"] = {"id": "n1", "projectId": CODE, "title": "Note", "status": 0, "kind": "NOTE"}
 
 
@@ -54,6 +56,12 @@ class Fake(BaseHTTPRequestHandler):
             if "list" in fail:
                 return self.send(200, fail["list"])
             return self.send(200, [t for t in tasks.values() if t["status"] == 0])
+        if path.startswith("/task/"):
+            change = json.loads(body)
+            updates.append(change)
+            found = tasks[path[len("/task/"):]]
+            found.update(change, etag="v%d" % (len(updates) + 1))
+            return self.send(200, found)
         _, _, project, _, task, *rest = path.split("/")
         found = tasks.get(task)
         if not found or found["projectId"] != project:
@@ -94,6 +102,10 @@ def check(name, got, want):
 
 def done(task, project, start=D1, due=D1, **kw):
     return call("POST", "/complete", {"projectId": project, "taskId": task, "startDate": start, "dueDate": due}, **kw)
+
+
+def update(task, project, changes, etag="v1"):
+    return call("POST", "/update", {"projectId": project, "taskId": task, "etag": etag, "changes": changes})[:2]
 
 
 fake = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
@@ -149,6 +161,40 @@ with tempfile.TemporaryDirectory() as tmp:
         shown = next(t for t in call("GET", "/today?fresh=1")[1]["tasks"] if t["id"] == "a1")
         check("listed and stored without a fraction", done("a1", CODE, shown["startDate"], shown["dueDate"])[:2],
               (200, {"result": "done"}))
+
+        reset()
+        one = call("GET", f"/task?projectId={INBOX}&taskId=b1")[1]["task"]
+        check("one task in full", {k: one[k] for k in ("title", "notes", "etag", "open", "priority", "tags", "repeats")},
+              {"title": "B1 Routine", "notes": "about", "etag": "v1", "open": True, "priority": 3, "tags": ["home"], "repeats": True})
+        check("its items, in order", one["items"],
+              [{"id": "i1", "title": "one", "done": True}, {"id": "i2", "title": "two", "done": False}])
+        check("no such task", (call("GET", f"/task?projectId={CODE}&taskId=zz")[0], call("GET", "/task?taskId=a1")[0]), (404, 400))
+        status, body = update("b1", INBOX, {"item": {"id": "i2", "done": True}})
+        check("tick an item", (status, body["result"], [i["done"] for i in body["task"]["items"]]), (200, "saved", [True, True]))
+        check("items sent as they were", updates[-1], {"id": "b1", "projectId": INBOX, "items": [
+            {"id": "i2", "title": "two", "status": 1, "sortOrder": 2, "timeZone": "Asia/Tokyo"},
+            {"id": "i1", "title": "one", "status": 1, "sortOrder": 1}]})
+        check("old copy refused", (update("b1", INBOX, {"title": "x"})[1]["result"], len(updates)), ("changed", 1))
+        etag = body["task"]["etag"]
+        check("notes of a checklist task", (update("b1", INBOX, {"notes": "new"}, etag)[1]["task"]["notes"], updates[-1]["desc"]),
+              ("new", "new"))
+        update("a1", CODE, {"title": " A1 Two ", "notes": "n", "priority": 5})
+        check("only the changed fields are sent", updates[-1],
+              {"id": "a1", "projectId": CODE, "title": "A1 Two", "content": "n", "priority": 5})
+        reset()
+        update("a1", CODE, {"when": {"day": "2026-12-26", "time": "17:30"}})
+        check("a time is in JST", updates[-1], {"id": "a1", "projectId": CODE, "isAllDay": False,
+              "startDate": "2026-12-26T08:30:00.000+0000", "dueDate": "2026-12-26T08:30:00.000+0000"})
+        update("a1", CODE, {"when": {"day": "2026-12-26", "time": None}}, "v2")
+        check("a whole day starts at JST midnight", (updates[-1]["isAllDay"], updates[-1]["startDate"]),
+              (True, "2026-12-25T15:00:00.000+0000"))
+        reset()
+        for bad in ({}, {"title": " "}, {"priority": 2}, {"item": {"id": "zz", "done": True}}, []):
+            check(f"bad change refused: {bad}", update("a1", CODE, bad)[0], 400)
+        tasks["a1"]["dueDate"] = D2
+        check("a task with a length keeps its dates", update("a1", CODE, {"when": {"day": "2026-12-26", "time": None}})[0], 400)
+        tasks["a1"]["status"] = 2
+        check("a completed task is not edited", (update("a1", CODE, {"title": "x"})[1]["result"], updates), ("changed", []))
 
         reset()
         results = []

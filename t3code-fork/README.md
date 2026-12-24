@@ -30,12 +30,15 @@ loads through View → Use Custom Frontend…. The T3 server is never touched.
   Origin (curl), and rejects any other Origin or Host. The UI hides the points when the service
   doesn't answer. `/health` answers `{"ok": true}`.
 - `t3-ticktick.service` serves today's TickTick tasks (those of the last 14 days, today included, JST) on
-  `http://127.0.0.1:47143/today` and completes one through `POST /complete`, from the app's
-  page or a local program, never from another web page. The page never sees the API token; the service reads it from
+  `http://127.0.0.1:47143/today`, one task in full on `/task`, saves edits through `POST /update` and
+  completes a task through `POST /complete`, for the app's page or a local program, never for
+  another web page. The page never sees the API token; the service reads it from
   `~/.config/t3-ticktick/token` (mode 0600) on every call. Before it completes a task it reads the
   task again and answers `changed` when the dates differ from the ones on screen: a repeating task
   keeps its id and only moves its date, so an old row would complete the next occurrence. The
-  API has no conditional completion, so a date moved between that read and the write goes unseen. The
+  API has no conditional completion, so a date moved between that read and the write goes unseen. An
+  edit names the version (etag) it was made on, and the service refuses it when TickTick has a newer
+  one, because TickTick itself does not check. The
   UI keeps which thread belongs to which task in its own localStorage
   (`t3code:ticktick-links:v1`); a task without a link gets the only thread with its title.
   `ticktick/verify.py` tests the service against a fake TickTick.

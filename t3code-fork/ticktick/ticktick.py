@@ -2,8 +2,11 @@
 """Today's TickTick tasks for the T3 Code desktop UI. See ../README.md.
 
 GET /today[?fresh=1] -> {"tasks": [...]}   undone tasks of the last 14 days, today included, JST
+GET /task?projectId=&taskId=               -> {"task": {...}}      one task with its notes, checklist items and etag
+POST /update {projectId, taskId, etag, changes} -> {"result": "saved" | "changed", "task": {...}}
+     changes: any of title, notes, priority (0, 1, 3, 5), item {id, done}, when {day, time or null}
 POST /complete {projectId, taskId, startDate, dueDate} -> {"result": "done" | "already-done" | "changed"}
-Failures answer {"error": "..."} with a 4xx or 5xx. A 504 to /complete means TickTick may have done it anyway.
+Failures answer {"error": "..."} with a 4xx or 5xx. A 504 to a POST means TickTick may have done it anyway.
 """
 import http.client
 import json
@@ -25,7 +28,7 @@ JST = timezone(timedelta(hours=9))
 CACHE_SECONDS = 5
 PROJECT_CACHE_SECONDS = 600
 UPSTREAM_TIMEOUT = 15
-MAX_BODY = 4096
+MAX_BODY = 1024 * 1024
 ID = re.compile(r"[A-Za-z0-9]{1,64}")
 CHECK_LINE = re.compile(r"^\s*[-*+] \[([ xX])\] (.+)$")
 
@@ -120,6 +123,39 @@ def project_of(project_id):
     return projects().get(project_id) or {"name": "", "color": None}
 
 
+def row(task):
+    return {
+        "id": task["id"],
+        "projectId": task["projectId"],
+        "project": project_of(task["projectId"]),
+        "title": (task.get("title") or "").strip(),
+        "startDate": task.get("startDate"),
+        "dueDate": task.get("dueDate"),
+        "isAllDay": bool(task.get("isAllDay")),
+        "repeats": bool(task.get("repeatFlag")),
+        "checklist": checklist(task),
+    }
+
+
+def notes_field(task):
+    """TickTick keeps the notes of a task with checklist items apart from other notes."""
+    return "desc" if task.get("kind") == "CHECKLIST" else "content"
+
+
+def detail(task):
+    items = sorted(task.get("items") or [], key=lambda item: item.get("sortOrder") or 0)
+    return {
+        **row(task),
+        "etag": task.get("etag") or "",
+        "open": task.get("status", 0) == 0,
+        "notes": task.get(notes_field(task)) or "",
+        "priority": task.get("priority") or 0,
+        "tags": task.get("tags") or [],
+        "items": [{"id": item["id"], "title": (item.get("title") or "").strip(), "done": item.get("status", 0) != 0}
+                  for item in items],
+    }
+
+
 def today(fresh):
     global today_cache
     with lock:
@@ -135,34 +171,102 @@ def today(fresh):
         # Anything but a list is a failure: an empty list would read as "nothing left to do".
         if not isinstance(tasks, list):
             raise Failure(502, "TickTick returned something unexpected")
-        body = {"tasks": [{
-            "id": task["id"],
-            "projectId": task["projectId"],
-            "project": project_of(task["projectId"]),
-            "title": (task.get("title") or "").strip(),
-            "startDate": task.get("startDate"),
-            "dueDate": task.get("dueDate"),
-            "isAllDay": bool(task.get("isAllDay")),
-            "repeats": bool(task.get("repeatFlag")),
-            "checklist": checklist(task),
-        } for task in tasks if task.get("status", 0) == 0 and task.get("kind") != "NOTE"]}
+        body = {"tasks": [row(task) for task in tasks if task.get("status", 0) == 0 and task.get("kind") != "NOTE"]}
         today_cache = (time.monotonic(), body)
         return body
 
 
+def read_task(project_id, task_id):
+    task = api("GET", f"/project/{project_id}/task/{task_id}")
+    if not isinstance(task, dict) or task.get("id") != task_id:
+        raise Failure(502, "TickTick returned an unexpected task")
+    return task
+
+
+def read_before_write(project_id, task_id):
+    """A read that fails here is no doubt about the write: a 504 would say there is one."""
+    try:
+        return read_task(project_id, task_id)
+    except Failure as failure:
+        raise Failure(404 if failure.status == 404 else 503, str(failure))
+
+
+def write(path, body=None):
+    try:
+        return api("POST", path, body)
+    except Failure as failure:
+        if failure.refused:
+            raise
+        raise Failure(504, str(failure))
+
+
+def one_task(project_id, task_id):
+    with lock:
+        return {"task": detail(read_task(project_id, task_id))}
+
+
+def upstream_changes(task, changes):
+    """The fields to send for `changes`; TickTick keeps every field that is left out."""
+    body = {}
+    if "title" in changes:
+        body["title"] = changes["title"].strip()
+        if not body["title"]:
+            raise Failure(400, "A task needs a title")
+    if "notes" in changes:
+        body[notes_field(task)] = changes["notes"] + ""
+    if "priority" in changes:
+        if changes["priority"] not in (0, 1, 3, 5):
+            raise Failure(400, "bad priority")
+        body["priority"] = changes["priority"]
+    if "item" in changes:
+        # The items are sent as a whole, each as TickTick had it.
+        items = [dict(item) for item in task.get("items") or []]
+        found = [item for item in items if item["id"] == changes["item"]["id"]]
+        if not found:
+            raise Failure(400, "no such checklist item")
+        found[0]["status"] = 1 if changes["item"]["done"] else 0
+        body["items"] = items
+    if "when" in changes:
+        # The API drops the length of a task that has one.
+        if instant(task.get("startDate")) != instant(task.get("dueDate")):
+            raise Failure(400, "This task has a start and an end; change them in TickTick")
+        time_of_day = changes["when"]["time"]
+        when = datetime.strptime(f"{changes['when']['day']} {time_of_day or '00:00'}", "%Y-%m-%d %H:%M")
+        stamp = when.replace(tzinfo=JST).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000%z")
+        body.update(startDate=stamp, dueDate=stamp, isAllDay=time_of_day is None)
+    if not body:
+        raise Failure(400, "no changes")
+    return body
+
+
+def update(project_id, task_id, etag, changes):
+    global today_cache
+    with lock:
+        try:
+            task = read_before_write(project_id, task_id)
+            # TickTick itself takes an update made from an old copy.
+            if task.get("status", 0) != 0 or (task.get("etag") or "") != etag:
+                return {"result": "changed", "task": detail(task)}
+            body = upstream_changes(task, changes)
+            write(f"/task/{task_id}", {"id": task_id, "projectId": project_id, **body})
+            try:
+                return {"result": "saved", "task": detail(read_task(project_id, task_id))}
+            except Failure as failure:
+                raise Failure(504, str(failure))
+        finally:
+            today_cache = None
+
+
 def complete(project_id, task_id, start, due):
     global today_cache
-    path = f"/project/{project_id}/task/{task_id}"
     with lock:
         try:
             try:
-                task = api("GET", path)
+                task = read_before_write(project_id, task_id)
             except Failure as failure:
                 if failure.status == 404:
                     return "changed"
-                raise Failure(503, str(failure))
-            if not isinstance(task, dict) or task.get("id") != task_id:
-                raise Failure(502, "TickTick returned an unexpected task")
+                raise
             status = task.get("status", 0)
             if status == 2:
                 return "already-done"
@@ -171,12 +275,7 @@ def complete(project_id, task_id, start, due):
             # A repeating task keeps its id and only moves its dates, so other dates mean another day's task.
             if instant(task.get("startDate")) != start or instant(task.get("dueDate")) != due:
                 return "changed"
-            try:
-                api("POST", path + "/complete")
-            except Failure as failure:
-                if failure.refused:
-                    raise
-                raise Failure(504, str(failure))
+            write(f"/project/{project_id}/task/{task_id}/complete")
             return "done"
         finally:
             today_cache = None
@@ -232,6 +331,12 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if url.path == "/health":
             return self.reply(200, {"ok": True})
+        if url.path == "/task":
+            query = parse_qs(url.query)
+            ids = [query.get(name, [""])[0] for name in ("projectId", "taskId")]
+            if not all(map(ID.fullmatch, ids)):
+                return self.reply(400, {"error": "bad request"})
+            return self.answer(lambda: one_task(*ids))
         if url.path != "/today":
             return self.reply(404, {"error": "not found"})
         self.answer(lambda: today(fresh="fresh" in parse_qs(url.query)))
@@ -239,7 +344,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed():
             return
-        if urlsplit(self.path).path != "/complete":
+        path = urlsplit(self.path).path
+        if path not in ("/complete", "/update"):
             return self.reply(404, {"error": "not found"})
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, {"error": "send application/json"})
@@ -251,9 +357,16 @@ class Handler(BaseHTTPRequestHandler):
             project_id, task_id = body["projectId"], body["taskId"]
             if not ID.fullmatch(project_id) or not ID.fullmatch(task_id):
                 raise ValueError("ids")
-            start, due = instant(body["startDate"]), instant(body["dueDate"])
+            if path == "/update":
+                etag, changes = body["etag"], body["changes"]
+                if not isinstance(changes, dict):
+                    raise ValueError("changes")
+            else:
+                start, due = instant(body["startDate"]), instant(body["dueDate"])
         except (KeyError, TypeError, ValueError):
             return self.reply(400, {"error": "bad request"})
+        if path == "/update":
+            return self.answer(lambda: update(project_id, task_id, etag, changes))
         self.answer(lambda: {"result": complete(project_id, task_id, start, due)})
 
     def log_message(self, fmt, *args):
