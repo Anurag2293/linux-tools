@@ -16,12 +16,13 @@ PORT = 47943
 INBOX, CODE = "inbox1", "c0de"
 D1, D2 = "2026-12-24T02:00:00.000+0000", "2026-12-25T02:00:00.000+0000"
 tasks = {}
-completed, ranges, updates = [], [], []
+completed, ranges, updates, others = [], [], [], []
+comments = {}
 fail = {}
 
 
 def reset():
-    tasks.clear(), completed.clear(), updates.clear(), fail.clear()
+    tasks.clear(), completed.clear(), updates.clear(), others.clear(), comments.clear(), fail.clear()
     tasks["a1"] = {"id": "a1", "projectId": CODE, "title": "A1 One ", "startDate": D1, "dueDate": D1, "status": 0,
                    "isAllDay": False, "kind": "TEXT", "etag": "v1",
                    "content": "x\n- [x] [15 3Sum](https://l/3)\n- [ ] reply \\(3 can\\)\n- plain"}
@@ -50,7 +51,39 @@ class Fake(BaseHTTPRequestHandler):
         if fail.get("status") and path.endswith(fail.get("path", "")):
             return self.send(fail["status"], fail.get("body", {}))
         if path == "/project":
-            return self.send(200, [{"id": CODE, "name": "\U0001F4BB Code", "color": "#F678AC"}])
+            return self.send(200, [{"id": CODE, "name": "\U0001F4BB Code", "color": "#F678AC", "groupId": "g1", "sortOrder": 2},
+                                   {"id": "read", "name": "Reading", "kind": "NOTE", "sortOrder": 1},
+                                   {"id": "old", "name": "Old", "closed": True}])
+        if path == "/project/group":
+            return self.send(200, [{"id": "g1", "name": "Work"}])
+        if path == "/tag" and self.command == "GET":
+            return self.send(200, [{"name": "home", "label": "Home", "color": "#111"}])
+        if path.endswith("/column"):
+            return self.send(200, [{"id": "c2", "name": "Doing", "sortOrder": 2}, {"id": "c1", "name": "To do", "sortOrder": 1}])
+        if path in ("/task/filter", "/task/completed", "/task/search"):
+            others.append((path, json.loads(body)))
+            status = {"/task/filter": (0,), "/task/completed": (2,)}.get(path, (0, 2))
+            return self.send(200, [t for t in tasks.values() if t["status"] in status])
+        if path == "/task/move":
+            [step] = json.loads(body)
+            others.append((path, step))
+            tasks[step["taskId"]].update(projectId=step["toProjectId"], etag="moved")
+            return self.send(200, [])
+        if path in ("/tag", "/task"):
+            made = json.loads(body)
+            others.append((path, made))
+            if path == "/task":
+                made = tasks["new"] = {"id": "new", "status": 0, "etag": "v1", **made}
+            return self.send(200, made)
+        if "/comment" in path:
+            others.append((self.command, path))
+            if self.command == "GET":
+                return self.send(200, list(comments.values()))
+            if self.command == "POST":
+                comments["k1"] = {"id": "k1", "createdTime": 5, **json.loads(body)}
+            else:
+                del comments[path.rsplit("/", 1)[1]]
+            return self.send(200)
         if path == "/task/undone":
             ranges.append(json.loads(body))
             if "list" in fail:
@@ -66,6 +99,10 @@ class Fake(BaseHTTPRequestHandler):
         found = tasks.get(task)
         if not found or found["projectId"] != project:
             return self.send(404, {})
+        if self.command == "DELETE":
+            others.append(("DELETE", path))
+            del tasks[task]
+            return self.send(200)
         if not rest:
             return self.send(200, found)
         completed.append((task, found["startDate"]))
@@ -75,7 +112,7 @@ class Fake(BaseHTTPRequestHandler):
             found["status"] = 2
         self.send(200)
 
-    do_GET = do_POST = handle_any
+    do_GET = do_POST = do_DELETE = handle_any
 
     def log_message(self, *args):
         pass
@@ -169,11 +206,12 @@ with tempfile.TemporaryDirectory() as tmp:
         check("its items, in order", one["items"],
               [{"id": "i1", "title": "one", "done": True}, {"id": "i2", "title": "two", "done": False}])
         check("no such task", (call("GET", f"/task?projectId={CODE}&taskId=zz")[0], call("GET", "/task?taskId=a1")[0]), (404, 400))
-        status, body = update("b1", INBOX, {"item": {"id": "i2", "done": True}})
+        status, body = update("b1", INBOX, {"items": [
+            {"id": "i1", "title": "one", "done": True}, {"id": "i2", "title": "two", "done": True}]})
         check("tick an item", (status, body["result"], [i["done"] for i in body["task"]["items"]]), (200, "saved", [True, True]))
         check("items sent as they were", updates[-1], {"id": "b1", "projectId": INBOX, "items": [
-            {"id": "i2", "title": "two", "status": 1, "sortOrder": 2, "timeZone": "Asia/Tokyo"},
-            {"id": "i1", "title": "one", "status": 1, "sortOrder": 1}]})
+            {"id": "i1", "title": "one", "status": 1, "sortOrder": 0},
+            {"id": "i2", "title": "two", "status": 1, "sortOrder": 1, "timeZone": "Asia/Tokyo"}]})
         check("old copy refused", (update("b1", INBOX, {"title": "x"})[1]["result"], len(updates)), ("changed", 1))
         etag = body["task"]["etag"]
         check("notes of a checklist task", (update("b1", INBOX, {"notes": "new"}, etag)[1]["task"]["notes"], updates[-1]["desc"]),
@@ -183,18 +221,82 @@ with tempfile.TemporaryDirectory() as tmp:
               {"id": "a1", "projectId": CODE, "title": "A1 Two", "content": "n", "priority": 5})
         reset()
         update("a1", CODE, {"when": {"day": "2026-12-26", "time": "17:30"}})
-        check("a time is in JST", updates[-1], {"id": "a1", "projectId": CODE, "isAllDay": False,
+        check("a time is in JST", updates[-1], {"id": "a1", "projectId": CODE, "isAllDay": False, "timeZone": "Asia/Tokyo",
               "startDate": "2026-12-26T08:30:00.000+0000", "dueDate": "2026-12-26T08:30:00.000+0000"})
         update("a1", CODE, {"when": {"day": "2026-12-26", "time": None}}, "v2")
         check("a whole day starts at JST midnight", (updates[-1]["isAllDay"], updates[-1]["startDate"]),
               (True, "2026-12-25T15:00:00.000+0000"))
         reset()
-        for bad in ({}, {"title": " "}, {"priority": 2}, {"item": {"id": "zz", "done": True}}, []):
+        for bad in ({}, {"title": " "}, {"priority": 2}, {"items": [{"id": "zz", "title": "x", "done": True}]}, [],
+                    {"notes": 5}, {"when": {"day": "x", "time": None}}, {"tags": [""]}, {"reminders": ["soon"]},
+                    {"repeat": {"rule": "daily", "from": ""}}, {"parentId": "../x"}, {"status": 2}):
             check(f"bad change refused: {bad}", update("a1", CODE, bad)[0], 400)
         tasks["a1"]["dueDate"] = D2
         check("a task with a length keeps its dates", update("a1", CODE, {"when": {"day": "2026-12-26", "time": None}})[0], 400)
         tasks["a1"]["status"] = 2
         check("a completed task is not edited", (update("a1", CODE, {"title": "x"})[1]["result"], updates), ("changed", []))
+
+        reset()
+        both = [{"id": None, "title": " milk ", "done": False}, {"title": "rice", "done": True}]
+        status, body = update("a1", CODE, {"items": both})
+        check("the first items take the notes along", updates[-1], {
+            "id": "a1", "projectId": CODE, "kind": "CHECKLIST", "content": "", "desc": "x\n- [x] [15 3Sum](https://l/3)\n- [ ] reply \\(3 can\\)\n- plain",
+            "items": [{"title": "milk", "status": 0, "sortOrder": 0}, {"title": "rice", "status": 1, "sortOrder": 1}]})
+        update("b1", INBOX, {"items": []})
+        check("the last item gives them back", updates[-1],
+              {"id": "b1", "projectId": INBOX, "kind": "TEXT", "content": "about", "desc": "", "items": []})
+        reset()
+        update("a1", CODE, {"tags": ["Home", "New One"]})
+        check("a new tag is made first", (others, updates[-1]["tags"]),
+              ([("/tag", {"name": "new one", "label": "New One"})], ["home", "new one"]))
+        update("a1", CODE, {"when": None}, "v2")
+        check("no date also means no reminder and no repeat", updates[-1], {"id": "a1", "projectId": CODE,
+              "startDate": None, "dueDate": None, "isAllDay": False, "reminders": [], "repeatFlag": ""})
+        update("a1", CODE, {"reminders": ["TRIGGER:-PT30M", "TRIGGER:P0DT9H0M0S"], "columnId": "c1", "parentId": "",
+                            "repeat": {"rule": "RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,FR", "from": "2"}}, "v3")
+        check("reminders, repeat, column and parent", updates[-1], {"id": "a1", "projectId": CODE,
+              "reminders": ["TRIGGER:-PT30M", "TRIGGER:P0DT9H0M0S"], "repeatFlag": "RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,FR",
+              "repeatFrom": "2", "columnId": "c1", "parentId": ""})
+        reset()
+        check("won't do", (update("a1", CODE, {"status": -1})[1]["task"]["open"], tasks["a1"]["status"]), (False, -1))
+        check("a closed task reopens", (update("a1", CODE, {"status": 0}, "v2")[1]["result"], tasks["a1"]["status"]), ("saved", 0))
+
+        reset()
+        status, body, _ = call("POST", "/create", {"projectId": "inbox", "fields": {
+            "title": " Call ", "priority": 5, "tags": ["home"], "when": {"day": "2026-12-26", "time": None}}})
+        check("create", (status, body["task"]["title"], others[-1]), (200, "Call", ("/task", {
+            "projectId": "inbox", "title": "Call", "priority": 5, "tags": ["home"], "isAllDay": True, "timeZone": "Asia/Tokyo",
+            "startDate": "2026-12-25T15:00:00.000+0000", "dueDate": "2026-12-25T15:00:00.000+0000"})))
+        check("a new task needs a title", call("POST", "/create", {"projectId": CODE, "fields": {"priority": 1}})[0], 400)
+        act = lambda path, **more: call("POST", path, {"projectId": CODE, "taskId": "a1", **more})[:2]
+        status, body = act("/move", etag="v1", toProjectId=INBOX)
+        check("move", (status, body["result"], body["task"]["projectId"]), (200, "saved", INBOX))
+        reset()
+        check("an old copy is not moved or deleted", (act("/move", etag="v0", toProjectId=INBOX)[1]["result"],
+              act("/delete", etag="v0")[1]["result"], others), ("changed", "changed", []))
+        check("comment", act("/comment", text=" hi "), (200, {"comments": [{"id": "k1", "text": "hi", "at": 5}]}))
+        check("read comments", call("GET", f"/comments?projectId={CODE}&taskId=a1")[1]["comments"][0]["text"], "hi")
+        check("delete a comment", act("/uncomment", id="k1"), (200, {"comments": []}))
+        check("no empty comment", act("/comment", text=" ")[0], 400)
+        check("delete", (act("/delete", etag="v1"), "a1" in tasks), ((200, {"result": "deleted"}), False))
+
+        reset()
+        body = call("GET", "/lists?fresh=1")[1]
+        check("lists in order, closed ones left out", [(entry["name"], entry["groupId"], entry["notes"]) for entry in body["lists"]],
+              [("Reading", None, True), ("Code", "g1", False)])
+        check("groups and tags", (body["groups"], body["tags"]),
+              ([{"id": "g1", "name": "Work"}], [{"name": "home", "label": "Home", "color": "#111"}]))
+        check("columns in order", [c["name"] for c in call("GET", f"/columns?projectId={CODE}")[1]["columns"]], ["To do", "Doing"])
+        body = call("GET", "/open")[1]
+        check("every open task, notes too", ([(t["id"], t["note"]) for t in body["tasks"]], body["full"]),
+              ([("a1", False), ("b1", False), ("n1", True)], True))
+        update("a1", CODE, {"title": "Renamed"})
+        check("an edit clears that list too", call("GET", "/open")[1]["tasks"][0]["title"], "Renamed")
+        tasks["a1"]["status"] = 2
+        check("completed", [t["id"] for t in call("GET", "/completed")[1]["tasks"]], ["a1"])
+        check("search", (len(call("GET", "/search?q=one%20two")[1]["tasks"]), others[-1]),
+              (3, ("/task/search", {"keywords": "one two"})))
+        check("blank search asks nothing", (call("GET", "/search?q=%20")[1], len(others)), ({"tasks": []}, 4))
 
         reset()
         results = []
