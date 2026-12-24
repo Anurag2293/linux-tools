@@ -70,8 +70,9 @@ journalctl --user -u t3-fork.service   # or ~/.t3/fork/logs/
    it clears. `t3-fork status` shows both.
 
 If the branch already sits on a newer nightly than the installed one (a fix thread rebased it
-ahead) and doesn't apply to the older tag, the run waits for the app to update instead of
-failing.
+ahead) and doesn't apply to or build on the older tag, the run waits for the app to update
+instead of failing. A patch that follows an upstream change (such as a moved import) often still
+applies to the older tag but no longer builds there.
 
 ## Install the units
 

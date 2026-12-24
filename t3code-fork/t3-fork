@@ -95,7 +95,16 @@ step() {
   local name=$1
   shift
   log "-- $name"
-  ("$@") >>"$LOG" 2>&1 || die_and_fix "$name failed. Nothing published."
+  ("$@") >>"$LOG" 2>&1 || { build_failed "$name failed. Nothing published."; return 1; }
+}
+
+# A branch already on a newer nightly than the installed one may not apply to or build on the
+# older tag; the app catches up with its next update, so wait instead of opening a fix thread.
+build_failed() {
+  newer "${base#v}" "$version" || die_and_fix "$1"
+  git -C "$REPO" rev-parse "$old_tip" >"$STATE/failed.$tag"
+  echo "waiting: $BRANCH is on $base, newer than the installed $version" >"$STATE/last-result"
+  log "$BRANCH on $base does not build on the older $tag ($1); waiting for the app to update"
 }
 
 # Reads X-AppImage-Version from the embedded .desktop file without extracting the app.
@@ -198,31 +207,26 @@ build_web() {
     local conflicts
     conflicts=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
     git rebase --abort || true
-    if newer "${base#v}" "$version"; then
-      # The branch already moved to a newer nightly; the app catches up with its next update.
-      git rev-parse "$old_tip" >"$marker"
-      echo "waiting: $BRANCH is on $base, newer than the installed $version" >"$STATE/last-result"
-      log "$BRANCH on $base does not apply to the older $tag; waiting for the app to update"
-      return 0
-    fi
-    die_and_fix "patch conflicts with $tag in: ${conflicts:-unknown files}. Nothing published."
+    build_failed "patch conflicts with $tag in: ${conflicts:-unknown files}. Nothing published."
+    return 0
   fi
   new_tip=$(git rev-parse HEAD)
 
   cp .env.example .env
   mkdir -p "$PNPM_SHIM"
-  step "pnpm shim" with_build_env corepack enable --install-directory "$PNPM_SHIM" pnpm
-  step "install deps" with_build_env corepack pnpm install --frozen-lockfile --child-concurrency=$JOBS
+  step "pnpm shim" with_build_env corepack enable --install-directory "$PNPM_SHIM" pnpm || return 0
+  step "install deps" with_build_env corepack pnpm install --frozen-lockfile --child-concurrency=$JOBS || return 0
   # The UI compares APP_VERSION with the server's; without it a rebased tree reports another one.
-  step "build web" build_web_ui
+  step "build web" build_web_ui || return 0
   dist=$BUILD/apps/web/dist
 
   log "-- verify"
-  [[ -f $dist/index.html ]] || die_and_fix "the web build produced no index.html"
-  grep -rqsF --include='*.js' "$version" "$dist" || die_and_fix "the web build does not carry version $version"
+  [[ -f $dist/index.html ]] || { build_failed "the web build produced no index.html"; return 0; }
+  grep -rqsF --include='*.js' "$version" "$dist" ||
+    { build_failed "the web build does not carry version $version"; return 0; }
   local m
   for m in "${PATCH_MARKERS[@]}"; do
-    grep -rqsF --include='*.js' "$m" "$dist" || die_and_fix "patch marker '$m' not found in the web build"
+    grep -rqsF --include='*.js' "$m" "$dist" || { build_failed "patch marker '$m' not found in the web build"; return 0; }
   done
   built=1
 }
