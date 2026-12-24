@@ -43,7 +43,7 @@ UPSTREAM_TIMEOUT = 15
 MAX_BODY = 1024 * 1024
 ID = re.compile(r"[A-Za-z0-9]{1,64}")
 TRIGGER = re.compile(r"TRIGGER:-?P[0-9DTHMS]{1,20}")
-RULE = re.compile(r"[A-Z]+:[A-Za-z0-9=;,:+\-]{1,300}")
+RULE = re.compile(r"[A-Z]+:[A-Za-z0-9_=;,:+\-]{1,300}")
 CHECK_LINE = re.compile(r"^\s*[-*+] \[([ xX])\] (.+)$")
 
 # Held for every TickTick call, so a list read never overlaps a completion.
