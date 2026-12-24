@@ -1,0 +1,11 @@
+[Unit]
+Description=Today's TickTick tasks for the T3 Code desktop UI
+
+[Service]
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 %h/Code/linux-tools/t3code-fork/ticktick/ticktick.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

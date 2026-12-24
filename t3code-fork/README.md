@@ -29,6 +29,16 @@ loads through View → Use Custom Frontend…. The T3 server is never touched.
   read (including one the batch didn't return). It allows the `t3code://app` origin (the desktop app's page) and requests without an
   Origin (curl), and rejects any other Origin or Host. The UI hides the points when the service
   doesn't answer. `/health` answers `{"ok": true}`.
+- `t3-ticktick.service` serves today's TickTick tasks (those of the last 14 days, today included, JST) on
+  `http://127.0.0.1:47143/today` and completes one through `POST /complete`, from the app's
+  page or a local program, never from another web page. The page never sees the API token; the service reads it from
+  `~/.config/t3-ticktick/token` (mode 0600) on every call. Before it completes a task it reads the
+  task again and answers `changed` when the dates differ from the ones on screen: a repeating task
+  keeps its id and only moves its date, so an old row would complete the next occurrence. The
+  API has no conditional completion, so a date moved between that read and the write goes unseen. The
+  UI keeps which thread belongs to which task in its own localStorage
+  (`t3code:ticktick-links:v1`); a task without a link gets the only thread with its title.
+  `ticktick/verify.py` tests the service against a fake TickTick.
 - A timer, not a path unit: the updater unlinks the AppImage and then moves the new one in, and a
   path unit can miss the second event. Each run reads the installed version only when the file's
   inode, size or mtime changed, and asks GitHub (`gh api`) for the newest nightly.
@@ -48,11 +58,12 @@ loads through View → Use Custom Frontend…. The T3 server is never touched.
 | Published UI | `~/.t3/fork/frontend`, with `frontend.version`, `frontend.tip` (the branch tip it was built from) and `frontend.files` next to it |
 | Script | `t3-fork`, symlinked to `~/.local/bin/t3-fork` |
 | Story points | `story-points/story-points.py`, port 47142 |
+| TickTick tasks | `ticktick/ticktick.py`, port 47143; token in `~/.config/t3-ticktick/token` |
 | State | `~/.t3/fork/`: logs, `installed.*` (cached installed version), `checked` (last newer nightly the patches built on), `failed.<tag>`, `fix-thread.<tag>`, `drift.*`, `last-result` |
-| Units | `systemd/t3-fork.timer` (every 10 minutes) starts `t3-fork.service`; `systemd/t3-story-points.service` |
+| Units | `systemd/t3-fork.timer` (every 10 minutes) starts `t3-fork.service`; `systemd/t3-story-points.service`; `systemd/t3-ticktick.service` |
 
 ```sh
-t3-fork status        # installed version, published frontend, what the app loads, story points
+t3-fork status        # installed version, published frontend, what the app loads, both services
 t3-fork run [--force] # publish for the installed version if needed; check a newer nightly
 journalctl --user -u t3-fork.service   # or ~/.t3/fork/logs/
 ```
@@ -66,8 +77,8 @@ journalctl --user -u t3-fork.service   # or ~/.t3/fork/logs/
    so a conflict reaches a fix thread before the app updates. Nothing is published; step 1
    publishes it once the app is on that version.
 3. **Drift checks:** notify once when `customFrontend` in `~/.t3/userdata/desktop-settings.json`
-   doesn't point at `~/.t3/fork/frontend`, or when `t3-story-points` doesn't answer, and log when
-   it clears. `t3-fork status` shows both.
+   doesn't point at `~/.t3/fork/frontend`, or when `t3-story-points` or `t3-ticktick` doesn't answer,
+   and log when it clears. `t3-fork status` shows all three.
 
 If the branch already sits on a newer nightly than the installed one (a fix thread rebased it
 ahead) and doesn't apply to or build on the older tag, the run waits for the app to update
@@ -77,10 +88,13 @@ applies to the older tag but no longer builds there.
 ## Install the units
 
 ```sh
-ln -sfn ~/Code/linux-tools/t3code-fork/systemd/{t3-fork.service,t3-fork.timer,t3-story-points.service} ~/.config/systemd/user/
+ln -sfn ~/Code/linux-tools/t3code-fork/systemd/{t3-fork.service,t3-fork.timer,t3-story-points.service,t3-ticktick.service} ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now t3-fork.timer t3-story-points.service
+systemctl --user enable --now t3-fork.timer t3-story-points.service t3-ticktick.service
 ```
+
+`t3-ticktick` needs an API token: in TickTick's web app, Settings → Account → API Token. Put it in
+`~/.config/t3-ticktick/token` with mode 0600; no restart is needed.
 
 Then in T3 Code: View → Use Custom Frontend…, pick `~/.t3/fork/frontend`, then Trust and Use.
 

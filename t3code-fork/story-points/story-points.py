@@ -87,7 +87,8 @@ class Handler(BaseHTTPRequestHandler):
         if origin is not None and origin != ALLOWED_ORIGIN:
             self.reply(403, {"error": "origin not allowed"})
             return None
-        return [("Access-Control-Allow-Origin", ALLOWED_ORIGIN), ("Vary", "Origin")] if origin else []
+        # Always sent: the packaged app strips Origin from its requests but still checks the answer.
+        return [("Access-Control-Allow-Origin", ALLOWED_ORIGIN), ("Vary", "Origin")]
 
     def do_GET(self):
         headers = self.cors()

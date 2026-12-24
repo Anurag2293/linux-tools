@@ -14,6 +14,7 @@ STATE=${T3_FORK_STATE:-$HOME/.t3/fork}
 FRONTEND=$STATE/frontend
 SETTINGS=${T3_FORK_SETTINGS:-$HOME/.t3/userdata/desktop-settings.json}
 STORY_POINTS_URL=http://127.0.0.1:47142/health
+TICKTICK_URL=http://127.0.0.1:47143/health
 NODE_BIN=${T3_FORK_NODE:-$HOME/.nvm/versions/node/v26.12.1/bin}
 JOBS=${T3_FORK_JOBS:-4}
 T3_CLI=${T3_FORK_T3_CLI:-$HOME/.local/bin/t3}
@@ -24,7 +25,7 @@ UPSTREAM=pingdotgg/t3code
 RELEASE_ASSET=T3-Code-Nightly-x86_64.AppImage
 PRUNE_MINUTES=$((2 * 24 * 60))
 # Strings only the patches put in the bundle.
-PATCH_MARKERS=("thread-details-tickets-heading" "thread-details-pull-requests-heading" "127.0.0.1:47142/story-points")
+PATCH_MARKERS=("thread-details-tickets-heading" "thread-details-pull-requests-heading" "127.0.0.1:47142/story-points" "thread-details-ticktick-heading" "http://127.0.0.1:47143")
 
 mkdir -p "$STATE/logs"
 LOG=${T3_FORK_LOG:-$STATE/logs/$(date +%Y%m%d-%H%M%S).log}
@@ -156,6 +157,7 @@ frontend_setting() {
     "$SETTINGS" 2>/dev/null || true
 }
 story_points_up() { curl -sf -m 5 -o /dev/null "$STORY_POINTS_URL"; }
+ticktick_up() { curl -sf -m 5 -o /dev/null "$TICKTICK_URL"; }
 
 # Logs and notifies when a problem appears, logs when it clears; status shows it meanwhile.
 drift() {
@@ -177,6 +179,9 @@ check_drift() {
   ok=0
   story_points_up && ok=1
   drift story-points "$ok" "t3-story-points is not answering. Check: systemctl --user status t3-story-points"
+  ok=0
+  ticktick_up && ok=1
+  drift ticktick "$ok" "t3-ticktick is not answering. Check: systemctl --user status t3-ticktick"
 }
 
 # step runs this in a subshell, so the cd and export stay local.
@@ -349,6 +354,7 @@ cmd_status() {
   echo "frontend:  $published in $FRONTEND$([[ $published == "$installed" ]] || echo " (installed is $installed)")$([[ $(git -C "$REPO" rev-parse "$BRANCH") == "$(cat "$STATE/frontend.tip" 2>/dev/null)" ]] || echo ", branch moved since")"
   echo "app loads: ${setting:-the bundled UI}$([[ $setting == "$FRONTEND" ]] || echo "  <- not $FRONTEND")"
   echo "points:    $STORY_POINTS_URL $(story_points_up && echo up || echo DOWN)"
+  echo "ticktick:  $TICKTICK_URL $(ticktick_up && echo up || echo DOWN)"
   echo "checked:   $(cat "$STATE/checked" 2>/dev/null | cut -d' ' -f1 || true)"
   echo "last:      $(cat "$STATE/last-result" 2>/dev/null || echo none)"
   local marker
