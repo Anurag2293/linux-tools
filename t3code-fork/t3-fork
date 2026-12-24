@@ -156,8 +156,10 @@ frontend_setting() {
   python3 -c 'import json,sys; print((json.load(open(sys.argv[1])).get("customFrontend") or {}).get("directory", ""))' \
     "$SETTINGS" 2>/dev/null || true
 }
-story_points_up() { curl -sf -m 5 -o /dev/null "$STORY_POINTS_URL"; }
-ticktick_up() { curl -sf -m 5 -o /dev/null "$TICKTICK_URL"; }
+# Retries, because a service that is restarting refuses connections for a moment.
+service_up() { curl -sf -m 5 --retry 7 --retry-delay 1 --retry-max-time 10 --retry-connrefused -o /dev/null "$1"; }
+story_points_up() { service_up "$STORY_POINTS_URL"; }
+ticktick_up() { service_up "$TICKTICK_URL"; }
 
 # Logs and notifies when a problem appears, logs when it clears; status shows it meanwhile.
 drift() {
