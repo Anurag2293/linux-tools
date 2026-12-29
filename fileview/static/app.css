@@ -117,7 +117,7 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .chev svg { width: 12px; height: 12px; transition: transform .15s ease; }
 li.open > .row .chev svg { transform: rotate(90deg); }
 .row .nm { overflow: hidden; text-overflow: ellipsis; }
-.tab .nm { flex: none; }
+.tab .nm { flex: none; max-width: 480px; overflow: hidden; text-overflow: ellipsis; }
 .tnote { padding: 4px 8px 4px calc(26px + var(--d) * 12px); color: var(--faint); font-size: 12px; }
 .grip { position: absolute; top: 0; right: -3px; bottom: 0; width: 6px; cursor: col-resize; z-index: 2; }
 .grip:hover, .grip.drag { background: linear-gradient(90deg, transparent 2px, var(--line3) 2px, var(--line3) 4px, transparent 4px); }
@@ -139,13 +139,13 @@ li.open > .row .fi.dir { --m: url("data:image/svg+xml;utf8,<svg xmlns='http://ww
   overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }
 .tabs:empty { display: none; }
-.tab { display: flex; align-items: center; gap: 7px; max-width: 320px; padding: 0 8px 0 12px; border-right: 1px solid var(--line);
+.tab { display: flex; align-items: center; gap: 7px; padding: 0 8px 0 12px; border-right: 1px solid var(--line);
   color: var(--muted); text-decoration: none; font-size: 13px; white-space: nowrap; position: relative; flex: none; }
 .tab:hover { color: var(--fg); background: var(--bg3); }
 .tab.active { background: var(--bg); color: var(--fg); }
 .tab.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--bg); }
 .tab.active::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--fg); }
-.tab .hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; color: var(--faint); font-size: 12px; }
+.tab .hint { flex: none; max-width: 160px; overflow: hidden; text-overflow: ellipsis; direction: rtl; color: var(--faint); font-size: 12px; }
 .tab .x { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; color: var(--faint);
   visibility: hidden; flex: none; }
 .tab:hover .x, .tab.active .x { visibility: visible; }
