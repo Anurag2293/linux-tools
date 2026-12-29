@@ -145,7 +145,7 @@ li.open > .row .fi.dir { --m: url("data:image/svg+xml;utf8,<svg xmlns='http://ww
 .tab.active { background: var(--bg); color: var(--fg); }
 .tab.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--bg); }
 .tab.active::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--fg); }
-.tab .hint { max-width: 240px; overflow: hidden; text-overflow: ellipsis; direction: rtl; color: var(--faint); font-size: 12px; }
+.tab .hint { flex-shrink: 10000; max-width: 240px; overflow: hidden; text-overflow: ellipsis; direction: rtl; color: var(--faint); font-size: 12px; }
 .tab .x { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; color: var(--faint);
   visibility: hidden; flex: none; }
 .tab:hover .x, .tab.active .x { visibility: visible; }
