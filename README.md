@@ -13,6 +13,7 @@ self-contained tool with its own README and install steps.
 | [macos-look](macos-look/) | macOS look for GNOME 3.36: WhiteSur theme, bottom dock, clock and banners on the right |
 | [snap-corner](snap-corner/) | Native GTK screenshot tool |
 | [sysview](sysview/) | Read-only tailnet page of everything that runs unattended: services, timers, one-off runs, containers |
+| [ticktick-cli](ticktick-cli/) | TickTick from the shell, for agents, without task cards in T3 Code threads |
 
 ## Conventions
 

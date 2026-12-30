@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""TickTick from the shell, with the API token T3 Code's TickTick panel uses.
+
+ticktick                     list the tools and their arguments (? marks an optional one)
+ticktick help TOOL           the full documentation of a tool
+ticktick TOOL ['{JSON}']     call a tool with JSON arguments; - reads them from stdin
+
+ticktick search_task '{"query": "review the plan"}'
+ticktick get_task_by_id '{"task_id": "6b33..."}'
+"""
+import http.client
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+URL = os.environ.get("TICKTICK_URL", "https://mcp.ticktick.com")
+TOKEN_FILE = os.environ.get("TICKTICK_TOKEN_FILE", os.path.expanduser("~/.config/t3-ticktick/token"))
+
+
+class NoRedirects(urllib.request.HTTPRedirectHandler):
+    """urllib would follow one with the token, and turn a write into a read."""
+    def redirect_request(self, *args):
+        return None
+
+
+def request(method, params):
+    try:
+        with open(TOKEN_FILE) as f:
+            token = f.read().strip()
+    except OSError as error:
+        sys.exit(f"ticktick: no token: {error}")
+    message = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    call = urllib.request.Request(URL, data=json.dumps(message).encode(), headers={
+        "Authorization": f"Bearer {token}", "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream"})
+    try:
+        with urllib.request.build_opener(NoRedirects).open(call, timeout=30) as response:
+            answer = json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        if error.code in (401, 403):
+            sys.exit(f"ticktick: TickTick refused the token in {TOKEN_FILE}")
+        sys.exit(f"ticktick: TickTick answered {error.code}: {error.read().decode(errors='replace')[:500]}")
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        sys.exit(f"ticktick: no usable answer ({error}). A change may have been made anyway: read it back first.")
+    if "error" in answer:
+        sys.exit(f"ticktick: {answer['error'].get('message', answer['error'])}")
+    return answer["result"]
+
+
+def call_tool(name, arguments):
+    result = request("tools/call", {"name": name, "arguments": arguments})
+    text = "\n".join(part["text"] for part in result.get("content", []) if part.get("type") == "text")
+    if result.get("isError"):
+        sys.exit(f"ticktick: {text or 'the tool failed'}")
+    print(text or json.dumps(result.get("structuredContent", result), ensure_ascii=False))
+
+
+def list_tools():
+    for tool in request("tools/list", {})["tools"]:
+        schema = tool["inputSchema"]
+        required = schema.get("required") or []
+        names = [name if name in required else name + "?" for name in schema.get("properties") or {}]
+        print(tool["name"], *names)
+
+
+def main(args):
+    if not args:
+        return list_tools()
+    if args[0] in ("-h", "--help") or len(args) > 2:
+        return print(__doc__.strip())
+    if args[0] == "help":
+        return call_tool("get_tool_details", {"tool_name": args[1]}) if len(args) == 2 else print(__doc__.strip())
+    try:
+        arguments = json.loads((sys.stdin.read() if args[1] == "-" else args[1]) if len(args) == 2 else "{}")
+    except ValueError as error:
+        sys.exit(f"ticktick: the arguments are not JSON: {error}")
+    call_tool(args[0], arguments)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
