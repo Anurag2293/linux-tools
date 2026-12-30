@@ -15,8 +15,8 @@ import sys
 import urllib.error
 import urllib.request
 
-URL = os.environ.get("TICKTICK_URL", "https://mcp.ticktick.com")
-TOKEN_FILE = os.environ.get("TICKTICK_TOKEN_FILE", os.path.expanduser("~/.config/t3-ticktick/token"))
+URL = "https://mcp.ticktick.com"
+TOKEN_FILE = os.path.expanduser("~/.config/t3-ticktick/token")
 
 
 class NoRedirects(urllib.request.HTTPRedirectHandler):
@@ -33,8 +33,7 @@ def request(method, params):
         sys.exit(f"ticktick: no token: {error}")
     message = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
     call = urllib.request.Request(URL, data=json.dumps(message).encode(), headers={
-        "Authorization": f"Bearer {token}", "Content-Type": "application/json",
-        "Accept": "application/json, text/event-stream"})
+        "Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json"})
     try:
         with urllib.request.build_opener(NoRedirects).open(call, timeout=30) as response:
             answer = json.loads(response.read())
@@ -68,8 +67,10 @@ def list_tools():
 def main(args):
     if not args:
         return list_tools()
-    if args[0] in ("-h", "--help") or len(args) > 2:
+    if args[0] in ("-h", "--help"):
         return print(__doc__.strip())
+    if len(args) > 2:
+        sys.exit("ticktick: nothing was called: pass the arguments as one quoted JSON object")
     if args[0] == "help":
         return call_tool("get_tool_details", {"tool_name": args[1]}) if len(args) == 2 else print(__doc__.strip())
     try:
