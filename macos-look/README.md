@@ -18,7 +18,6 @@ Shell extension that moves the clock to the right and shows notification banners
 | Notifications | Banners in the top-right corner | `extension/` |
 | Launchers | `StartupWMClass` fixed for Slack so the dock matches its window | `~/.local/share/applications/` |
 | VS Code | `"window.controlsStyle": "custom"` keeps its buttons on the right | `~/.config/Code/User/settings.json` |
-| T3 Code | Ubuntu-style buttons at the top right of T3's own top bar | `t3code/` (see below) |
 
 `settings.ini` is a `dconf` file: every gsettings value this tool sets is in it.
 
@@ -43,10 +42,8 @@ title bars it draws) and any open GTK apps (Nautilus, Chrome).
 
 ## T3 Code
 
-The traffic-light patch lives as a commit on the local `fork/desktop` branch in
-`~/Code/t3code`, which [t3code-fork](../t3code-fork/) rebuilds after each nightly.
-`t3code/*.patch` is a copy of that commit, for when the checkout is lost:
-`git am` it onto `fork/desktop`, then `t3-fork run --force`.
+`t3code/*.patch` changed the window buttons in T3's own top bar. It is not applied any more: the app
+is the stock nightly, and `~/Code/t3code-fork` patches only its web UI.
 
 ## Undo
 
@@ -60,7 +57,7 @@ The first install on rr-gazelle (2026-11-17) saved the previous state in
 5. Restart GNOME Shell.
 
 The themes, icons, font and wallpaper can stay installed; nothing uses them once the settings are
-restored. To drop the T3 patch, revert its commit on `fork/desktop`, then `t3-fork run --force`.
+restored.
 
 ## Limits
 

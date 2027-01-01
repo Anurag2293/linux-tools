@@ -18,7 +18,7 @@ It prints the tool's answer and exits with 1 on an error.
 
 - It sends plain HTTP requests to TickTick's own tool server (`https://mcp.ticktick.com`), so it has
   every tool the MCP server had, including attachments, which the open API behind the
-  [T3 Code panel](../t3code-fork/) lacks. The cards came from the agent's MCP client, not from the data.
+  T3 Code panel (`~/Code/t3code-fork`) lacks. The cards came from the agent's MCP client, not from the data.
 - It uses the panel's API token, `~/.config/t3-ticktick/token` (mode 0600). To get one: TickTick's web
   app, Settings → Account → API Token.
 
