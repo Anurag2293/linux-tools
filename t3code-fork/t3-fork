@@ -25,7 +25,7 @@ UPSTREAM=pingdotgg/t3code
 RELEASE_ASSET=T3-Code-Nightly-x86_64.AppImage
 PRUNE_MINUTES=$((2 * 24 * 60))
 # Strings only the patches put in the bundle.
-PATCH_MARKERS=("thread-details-tickets-heading" "thread-details-pull-requests-heading" "127.0.0.1:47142/story-points" "thread-details-ticktick-heading" "http://127.0.0.1:47143")
+PATCH_MARKERS=("thread-details-tickets-heading" "thread-details-pull-requests-heading" "127.0.0.1:47142/story-points" "thread-details-ticktick-heading" "http://127.0.0.1:47143" "data-start-page-scene")
 
 mkdir -p "$STATE/logs"
 LOG=${T3_FORK_LOG:-$STATE/logs/$(date +%Y%m%d-%H%M%S).log}
